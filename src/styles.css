@@ -242,6 +242,9 @@ textarea {
   grid-template-columns: min(var(--sidebar-w, 240px), 45vw) 1fr auto;
   min-height: 0;
 }
+.workspace.no-sidebar {
+  grid-template-columns: 1fr auto;
+}
 
 .sidebar {
   /* Above the editor, so the half of its edge handle over the editor takes the pointer. */

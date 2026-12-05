@@ -39,6 +39,7 @@ import {
   type ExtraRepl,
   type Location,
   type Pane,
+  type SidebarMode,
   type Tab,
 } from "./store";
 
@@ -1059,13 +1060,20 @@ export async function replaceAll(query: Query, replacement: string, paths: strin
   return r.type === "replaced" ? r.count : 0;
 }
 
+/** Shows the left sidebar, when it is hidden, at MODE. */
+export function showSidebar(mode: SidebarMode) {
+  useSettings.setState({ sidebarHidden: false });
+  set({ sidebar: mode });
+}
+
 export async function findReferences(name: string, pkg: string) {
   const [callers, refs] = await Promise.all([
     lisp({ op: "xref", kind: "callers", name, package: pkg }),
     lisp({ op: "xref", kind: "references", name, package: pkg }),
   ]);
   const items = [callers, refs].flatMap((r) => (r.kind === "definitions" ? r.items : []));
-  set({ references: { name, items }, sidebar: "search" });
+  set({ references: { name, items } });
+  showSidebar("search");
 }
 
 /**
