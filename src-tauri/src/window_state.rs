@@ -76,7 +76,10 @@ pub fn create_main_window<R: Runtime>(app: &tauri::App<R>, data_dir: &Path) -> t
     let path = data_dir.join("window.json");
     let saved = load(&path);
     let config = app.config().app.windows.first().cloned().unwrap_or_default();
-    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    let handle = app.handle().clone();
+    // The page opens the right panel's own window with window.open.
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .on_new_window(move |url, features| crate::panel_window::open(&handle, url, features));
     if let Some(f) = saved {
         builder = builder.inner_size(f.width, f.height);
         let screens: Vec<Frame> = app
@@ -95,6 +98,7 @@ pub fn create_main_window<R: Runtime>(app: &tauri::App<R>, data_dir: &Path) -> t
         }
     }
     let window = builder.build()?;
+    crate::panel_window::allow_window_open(&window);
     // Where the window opened, which differs from the saved frame when the system placed it.
     let opened = frame_of(&window.as_ref().window()).or(saved);
     app.manage(LastFrame { path, frame: Mutex::new(opened) });

@@ -12,7 +12,7 @@ async fn main() {
     tokio::spawn(async move { while let Ok(e) = events.recv().await { println!("  event {e:?}"); } });
     let pkg = || "COMMON-LISP-USER".to_string();
     let ops = vec![
-        Op::Complete { prefix: "mvb".into(), package: pkg() },
+        Op::Complete { prefix: "mvb".into(), package: pkg(), form: None },
         Op::CompileForm { form: "(defun zz (x) (+ x y))".into(), package: pkg(), buffer: "scratch.lisp".into(), file: None, offset: 100 },
         Op::FindDefinitions { name: "zparen:ping".into(), package: pkg() },
         Op::Inspect { form: "(list 1 2)".into(), package: pkg() },

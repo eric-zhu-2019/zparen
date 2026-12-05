@@ -25,6 +25,8 @@ import {
 import { openExternal } from "../platform";
 import { set, useStore } from "../store";
 import * as actions from "../actions";
+import { elementOf } from "./dom";
+import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
 import { displayKey, modKey } from "../os";
 
@@ -57,7 +59,7 @@ function Prose({ md, className = "learn-prose" }: { md: string; className?: stri
     <div
       className={className}
       onClick={(e) => {
-        const el = e.target instanceof Element ? e.target.closest("[data-run], [data-copy], a") : null;
+        const el = elementOf(e.target)?.closest("[data-run], [data-copy], a") ?? null;
         if (!el) return;
         e.preventDefault();
         if (el.hasAttribute("data-run")) void runExample(codes[Number(el.getAttribute("data-run"))]);
@@ -65,7 +67,7 @@ function Prose({ md, className = "learn-prose" }: { md: string; className?: stri
         else if (/^https?:/.test(el.getAttribute("href") ?? "")) void openExternal(el.getAttribute("href")!);
       }}
       onKeyDown={(e) => {
-        const block = e.target instanceof Element ? e.target.closest("[data-code]") : null;
+        const block = elementOf(e.target)?.closest("[data-code]") ?? null;
         if (block && e.key === "Enter" && modKey(e)) {
           e.preventDefault();
           e.stopPropagation();
@@ -558,8 +560,10 @@ export function LearnPanel() {
   useEffect(() => {
     void refreshCourse();
     const again = () => void refreshCourse();
-    window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
+    // The main window, and the panel's own window when the panel is there.
+    const windows = new Set([window, body.current?.ownerDocument.defaultView ?? window]);
+    windows.forEach((w) => w.addEventListener("focus", again));
+    return () => windows.forEach((w) => w.removeEventListener("focus", again));
   }, [root]);
   // A lesson opens at its top.
   useEffect(() => body.current?.querySelector(".learn-body")?.scrollTo(0, 0), [lessonId]);
@@ -592,6 +596,7 @@ export function LearnPanel() {
         <button className="icon-btn" title="More" aria-label="More" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="more" size={13} />
         </button>
+        <FloatButton />
         <button className="icon-btn" title="Close" aria-label="Close" onClick={() => set({ right: null })}>
           <Icon name="x" size={12} />
         </button>

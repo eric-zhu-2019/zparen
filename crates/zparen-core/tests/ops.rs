@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
-use zparen_core::ops::{Op, Reply};
+use zparen_core::ops::{AutodocArg, CursorMarker, Op, Reply};
 use zparen_core::session::{Session, SessionConfig};
 use zparen_core::swank::{Debugger, Event};
 
@@ -53,8 +53,26 @@ async fn editor_services() {
     let s = start().await;
     let c = &s.conn;
 
-    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: "mvb".into(), package }).run(c).await.unwrap() else { panic!() };
+    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: "mvb".into(), package, form: None }).run(c).await.unwrap() else { panic!() };
     assert_eq!(items[0].label, "multiple-value-bind");
+    assert_eq!(items[0].rank, 2);
+    assert!(items[0].arglist.as_deref().is_some_and(|a| a.starts_with("(vars value-form")), "{:?}", items[0].arglist);
+
+    let call = |name: &str, typed: &str| {
+        let token = |t: &str| AutodocArg::Token(t.into());
+        Some(vec![token(name), token("x"), token("list"), token(typed), AutodocArg::Cursor(CursorMarker { cursor: true })])
+    };
+    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: ":te".into(), package, form: call("find", ":te") }).run(c).await.unwrap() else { panic!() };
+    let labels: Vec<_> = items.iter().take(2).map(|i| (i.label.as_str(), i.rank)).collect();
+    assert_eq!(labels, [(":test", 0), (":test-not", 0)], "the call's keyword arguments come first");
+    assert!(items.iter().skip(2).all(|i| i.rank != 0 && i.label != ":test"), "other keywords follow, without repeats");
+    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: ":".into(), package, form: call("list", ":") }).run(c).await.unwrap() else { panic!() };
+    assert!(items.is_empty(), "a colon alone gets only keyword arguments, and LIST has none");
+
+    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: "mapc".into(), package, form: None }).run(c).await.unwrap() else { panic!() };
+    assert!(items.iter().all(|i| !i.label.starts_with('%')), "names that start with % are left out: {items:?}");
+    let Reply::Completions { items } = cl(|package| Op::Complete { prefix: "%make-simd".into(), package, form: None }).run(c).await.unwrap() else { panic!() };
+    assert!(items.iter().any(|i| i.label.starts_with('%') && i.rank == 3), "unless asked for: {items:?}");
 
     let Reply::Compiled { success, notes, .. } = cl(|package| Op::CompileForm {
         form: "(defun zz (x) (+ x y))".into(),

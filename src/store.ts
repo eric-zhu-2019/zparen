@@ -170,6 +170,10 @@ export interface State {
   chatBusy: boolean;
   /** Code the next message to the assistant is about, chosen from the editor's menu, and how the chat names it. */
   chatAbout: { context: EditorContext; label: string } | null;
+  /** Whether the right panel's own window has room beside the main window. While the main window is zoomed or full screen, it has none, and the panel shows in the main window. */
+  panelRoom: boolean;
+  /** The message being typed to the assistant, kept here so it stays when the panel moves to its own window or back. */
+  chatDraft: string;
   /** Places the user jumped from, for back and forward. */
   history: { back: Location[]; forward: Location[] };
   sidebar: SidebarMode;
@@ -246,6 +250,8 @@ export const useStore = create<State>(() => ({
   chat: [],
   chatBusy: false,
   chatAbout: null,
+  chatDraft: "",
+  panelRoom: true,
   indentSpecs: {},
   fsNonce: 0,
   dialog: null,

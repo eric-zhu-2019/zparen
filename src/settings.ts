@@ -45,6 +45,8 @@ export type Settings = {
   /** Widths of the left sidebar and the right panel, set by dragging their edges. */
   sidebarWidth: number;
   rightWidth: number;
+  /** The right panel shows in a window of its own, which sticks to the main window's right edge until dragged away. */
+  rightWindow: boolean;
 };
 
 const KEY = "zparen.settings";
@@ -53,7 +55,7 @@ export const SIDEBAR_WIDTH = 240;
 export const RIGHT_WIDTH = 360;
 
 function load(): Settings {
-  const defaults: Settings = { vim: true, emacs: true, parinfer: true, liveCheck: true, compileOnSave: true, compileOnChange: true, reloadSystems: true, replFollowsFile: false, autoImage: false, learnOnWelcome: true, semanticColors: true, dimParenTrails: false, indentGuides: true, fontSize: 13, panelFontSize: 13, wordWrap: false, debuggerDetails: false, problems: "inline", editorFont: "", uiFont: "", theme: "system", lightTheme: "zparen-light", darkTheme: "zparen-dark", sidebarWidth: SIDEBAR_WIDTH, rightWidth: RIGHT_WIDTH };
+  const defaults: Settings = { vim: true, emacs: true, parinfer: true, liveCheck: true, compileOnSave: true, compileOnChange: true, reloadSystems: true, replFollowsFile: false, autoImage: false, learnOnWelcome: true, semanticColors: true, dimParenTrails: false, indentGuides: true, fontSize: 13, panelFontSize: 13, wordWrap: false, debuggerDetails: false, problems: "inline", editorFont: "", uiFont: "", theme: "system", lightTheme: "zparen-light", darkTheme: "zparen-dark", sidebarWidth: SIDEBAR_WIDTH, rightWidth: RIGHT_WIDTH, rightWindow: false };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {
@@ -71,3 +73,7 @@ useSettings.subscribe((s) => {
 });
 
 export const updateSettings = (patch: Partial<Settings>) => useSettings.setState(patch);
+
+
+/** Moves the right panel to a window of its own, or back into the main window. */
+export const toggleRightWindow = () => useSettings.setState((s) => ({ rightWindow: !s.rightWindow }));

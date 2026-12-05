@@ -190,8 +190,26 @@ and error mark has an **Ask AI to fix** button, described in
 `gd` goes to local bindings first, then to Lisp's own record of a definition,
 then to definitions in code not loaded yet. ⌃O goes back.
 
-Completion offers package and system names where code names them, such as
-`(:use #:alexan`. ⌃N and ⌃P move through the list. `K` shows a symbol's
+Completion opens after two characters, or at once with ⌃Space. It matches
+loosely, as SLIME's fuzzy completion does: `mvb` finds
+`multiple-value-bind`. The list puts names in this order:
+
+1. The keyword arguments of the call you are in. In `(find x list :te`,
+   `:test` and `:test-not` come first. A colon alone after a function that
+   takes keyword arguments opens the list with only those arguments.
+2. Local variables and functions in scope, marked **local**.
+3. Names the file defines, even before Lisp has loaded them, and the names of
+   its package.
+4. Names from other packages.
+5. SBCL's and Swank's own names. Their names that start with `%` show only
+   when you type the `%`.
+
+Names that begin with what you typed come before other matches. Beside the
+selected name, a panel shows its argument list and the first line of its
+documentation.
+
+Completion also offers package and system names where code names them, such
+as `(:use #:alexan`. ⌃N and ⌃P move through the list. `K` shows a symbol's
 documentation in a popup.
 
 ## Files and search
@@ -211,6 +229,9 @@ clears whichever tab is showing.
 - A right-click in the code opens a menu for the selection, or for the form
   and symbol you clicked:
   - **Explain This Code** asks the assistant at once.
+  - **Review and Fix This Code** asks the assistant at once to find the
+    problems in the code and fix them in the file. Unsaved changes are saved
+    first. It is not offered in a read-only file.
   - **Ask Assistant About It…** opens the chat with the code attached, for
     your own question. The chat shows what it is about, and × removes it.
   - **Evaluate**, **Compile**, **Expand Macro**, **Inspect** and **Profile**
@@ -221,6 +242,18 @@ clears whichever tab is showing.
   - With a selection: **Cut** and **Copy**.
 
   The arrow keys move through the menu, Return chooses, and Escape closes it.
+- The right panel in a window of its own. The button next to × in the
+  header of the Assistant, Docs, Learn or Inspector panel moves the panel to
+  its own window, and back. The command palette does the same. The window
+  sticks beside the main window's right edge, with a small gap as between
+  tiled windows. It is as tall as the main window, and moves and resizes
+  with it. Drag the window by its title bar to detach it. Drop it
+  near the main window's right edge to stick it again. While the main window
+  is zoomed or full screen, the panel shows in the main window. When the
+  main window no longer fills the screen, the panel goes back to its own
+  window, where it was: beside the main window, or where you dragged it.
+  Closing the window closes the panel. The panel keeps what it holds when it moves, such as the
+  conversation and the text being typed.
 - Split panes, side by side.
 - A git gutter with inline diffs, and a Revert button on each change.
 - Code colors that match everywhere. The editor, the REPL, the assistant's

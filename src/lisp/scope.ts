@@ -201,3 +201,22 @@ export function bindersIn(text: string, node: Node): { node: Node; fn: boolean }
 export function localBinding(text: string, pos: number): number | null {
   return resolve(text, pathAt(parse(text), pos))?.binder.node.start ?? null;
 }
+
+/**
+ * The local variables and functions in scope at `pos`, innermost first, for
+ * completion. The name being typed at `pos` is not one of them.
+ */
+export function localsAt(text: string, pos: number): { name: string; fn: boolean }[] {
+  const out: { name: string; fn: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const list of pathAt(parse(text), pos).reverse()) {
+    if (list.kind !== "list") continue;
+    for (const b of binders(text, list)) {
+      const n = name(text, b.node);
+      if (!n || seen.has(n) || (b.node.from <= pos && pos <= b.node.to) || !b.visible(pos)) continue;
+      seen.add(n);
+      out.push({ name: n, fn: b.fn ?? false });
+    }
+  }
+  return out;
+}

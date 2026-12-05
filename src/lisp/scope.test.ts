@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localBinding } from "./scope";
+import { localBinding, localsAt } from "./scope";
 
 /** The binding found for the symbol at the `|` in `src`, shown as the text from there. */
 function bindingOf(src: string) {
@@ -50,5 +50,21 @@ describe("local bindings for gd", () => {
     expect(bindingOf("(defun f (x) (+ x |y))")).toBeNull();
     expect(bindingOf("(defun f (x) (list |:x x))")).toBeNull();
     expect(bindingOf("(defun f (x) (|print x))")).toBeNull();
+  });
+});
+
+describe("locals in scope, for completion", () => {
+  const at = (src: string) => localsAt(src.replace("|", ""), src.indexOf("|")).map((l) => (l.fn ? `#'${l.name}` : l.name));
+
+  it("lists the innermost first and leaves out the name being typed", () => {
+    expect(at("(defun f (rows &key limit) (let ((total 0)) (flet ((add (x) x)) (+ to|))))")).toEqual(["#'add", "total", "rows", "limit"]);
+  });
+
+  it("leaves out bindings not in scope yet", () => {
+    expect(at("(defun f (rows) (let ((total (length ro|))) total))")).toEqual(["rows"]);
+  });
+
+  it("works in a form still being written", () => {
+    expect(at("(defun f (rows) (dolist (row rows) (print r|")).toEqual(["row", "rows"]);
   });
 });

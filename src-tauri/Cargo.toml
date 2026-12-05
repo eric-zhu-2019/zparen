@@ -25,3 +25,7 @@ zparen-core = { path = "../crates/zparen-core" }
 tauri-plugin-dialog = "2"
 # Pinned: releases younger than two weeks are not taken.
 tauri-plugin-updater = "=2.13.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Makes the right panel's window a child of the main window, which macOS moves with it.
+objc2 = "0.6"

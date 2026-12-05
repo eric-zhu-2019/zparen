@@ -11,6 +11,8 @@ import { editorContext, insertAtCursor } from "../editor/commands";
 import type { AssistantStatus } from "../protocol/AssistantStatus";
 import type { Provider } from "../protocol/Provider";
 import { set, useStore, type ChatItem } from "../store";
+import { elementOf } from "./dom";
+import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
 import { backToLesson, useLearn } from "../learn/learn";
 import type { SessionInfo } from "../protocol/SessionInfo";
@@ -105,7 +107,7 @@ export function answerParts(text: string): ({ html: string } | { lang: string; c
 
 /** A link in an answer opens in the browser, never in the app's own page. */
 function openLink(e: React.MouseEvent) {
-  const link = e.target instanceof Element ? e.target.closest("a") : null;
+  const link = elementOf(e.target)?.closest("a") ?? null;
   if (!link) return;
   e.preventDefault();
   const href = link.getAttribute("href") ?? "";
@@ -347,7 +349,8 @@ export function Chat() {
   const busy = useStore((s) => s.chatBusy);
   const askedFrom = useLearn((s) => s.askedFrom);
   const [status, setStatus] = useState<AssistantStatus | null>(null);
-  const [text, setText] = useState("");
+  const text = useStore((s) => s.chatDraft);
+  const setText = (chatDraft: string) => set({ chatDraft });
   const [withContext, setWithContext] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -403,6 +406,7 @@ export function Chat() {
         <button className="icon-btn" title="Assistant settings" onClick={() => set({ settingsOpen: true, settingsSection: "assistant" })}>
           <Icon name="gear" size={13} />
         </button>
+        <FloatButton />
         <button className="icon-btn" title="Close" onClick={() => set({ right: null })}>
           <Icon name="x" size={12} />
         </button>
