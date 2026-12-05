@@ -60,6 +60,7 @@ desktop already uses the macOS key there:
 | Reindent the top-level form | ⌥⌘L | Ctrl+Shift+I |
 | Trace the function | ⌥⌘T | Ctrl+Alt+Shift+T |
 | Expand, shrink the selection | ⌃⇧⌘→, ⌃⇧⌘← | Alt+Shift+→, Alt+Shift+← |
+| Show or hide the sidebar | ⌃⌘S | Ctrl+Shift+E |
 
 In the editor, Vim and Emacs keep their own Ctrl keys. In Vim's normal mode,
 Ctrl+D and Ctrl+I scroll and jump as in Vim, and `,i` and the command palette
@@ -213,6 +214,10 @@ as `(:use #:alexan`. ⌃N and ⌃P move through the list. `K` shows a symbol's
 documentation in a popup.
 
 ## Files and search
+
+The sidebar button at the left of the title bar hides the sidebar, and the
+editor takes its room. View ▸ Hide Sidebar (⌃⌘S) and the command palette do
+the same. Search in project (⇧⌘F) and Find References show it again.
 
 The file tree creates, renames, and moves files to the Trash. When another
 program changes an open file, ZParen reloads it if you have no unsaved

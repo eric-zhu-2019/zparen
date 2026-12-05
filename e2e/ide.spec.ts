@@ -2598,6 +2598,40 @@ test("the right panel keeps a tab for each view opened, and each view stays as i
   await expect(tabs.getByRole("tab"), "and its tabs come back with it").toHaveText(["Learn", "Assistant", "Docs", "Inspector"]);
 });
 
+test("the sidebar hides and shows from the title bar, its key, and what opens it", async ({ page }) => {
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("zen-sidebar");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const sidebar = page.locator(".sidebar");
+  const editor = page.locator(".editor-host").first();
+  const shown = (await editor.boundingBox())!.width;
+
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(sidebar).toHaveCount(0);
+  await expect.poll(async () => (await editor.boundingBox())!.width, "the editor takes its room").toBeGreaterThan(shown + 100);
+  await page.reload();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  await expect(sidebar, "it stays hidden after a reload").toHaveCount(0);
+
+  await shots(page, "45-sidebar-hidden");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(sidebar).toBeVisible();
+  await page.keyboard.press(process.platform === "darwin" ? "Control+Meta+s" : "Control+Shift+e");
+  await expect(sidebar, "its key hides it").toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  await expect(sidebar, "searching shows it, at Search").toBeVisible();
+  await expect(sidebar.locator(".sidebar-modes .on")).toHaveText("Search");
+
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await page.getByPlaceholder("Type a command…").fill("Hide Sidebar");
+  await page.keyboard.press("Enter");
+  await expect(sidebar, "and the palette hides it").toHaveCount(0);
+});
+
 test("the right panel moves to a window of its own and back, and keeps what it holds", async ({ page }) => {
   const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
   await fresh(page);

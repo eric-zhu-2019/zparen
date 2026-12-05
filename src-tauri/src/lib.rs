@@ -114,6 +114,9 @@ fn resources_dir(app: &tauri::App) -> PathBuf {
 /// The File menu's Open Recent submenu, rebuilt whenever the UI's list of recent projects changes.
 struct RecentMenu(Submenu<tauri::Wry>);
 
+/// The View menu's item that hides the sidebar or shows it again. Its text says which it does.
+struct SidebarMenu(MenuItem<tauri::Wry>);
+
 /// ZParen's own Help items, in the order both platforms show them.
 fn help_items(app: &tauri::AppHandle) -> tauri::Result<[MenuItem<tauri::Wry>; 4]> {
     Ok([
@@ -156,6 +159,19 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Submenu<taur
         app_menu.insert(&PredefinedMenuItem::separator(app)?, 2)?;
         app_menu.insert(&settings, 3)?;
     }
+    let view = match menu.items()?.into_iter().find_map(|i| i.as_submenu().cloned().filter(|s| s.text().is_ok_and(|t| t == "View"))) {
+        Some(v) => v,
+        None => {
+            let v = Submenu::new(app, "View", true)?;
+            menu.insert(&v, 3)?;
+            v
+        }
+    };
+    // Apple's key for the sidebar, as in Finder, Mail and Xcode.
+    let sidebar = MenuItem::with_id(app, "toggle-sidebar", "Hide Sidebar", true, Some("Ctrl+Cmd+S"))?;
+    view.insert(&sidebar, 0)?;
+    view.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+    app.manage(SidebarMenu(sidebar));
     let help_items = help_items(app)?;
     let report = MenuItem::with_id(app, "help-report", "Copy Diagnostics for a Report", true, None::<&str>)?;
     let help = match menu.items()?.into_iter().find_map(|i| i.as_submenu().cloned().filter(|s| s.text().is_ok_and(|t| t == "Help"))) {
@@ -214,6 +230,13 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Submenu<taur
         ],
     )?;
     Ok((Menu::with_items(app, &[&file, &help])?, recent))
+}
+
+/// Names the View menu's sidebar item for what it does now: Hide Sidebar, or Show Sidebar.
+#[tauri::command]
+fn set_sidebar_hidden(app: tauri::AppHandle, hidden: bool) -> Result<(), String> {
+    let Some(item) = app.try_state::<SidebarMenu>() else { return Ok(()) };
+    item.0.set_text(if hidden { "Show Sidebar" } else { "Hide Sidebar" }).map_err(|e| e.to_string())
 }
 
 /// Fills Open Recent with the UI's recent projects, newest first.
@@ -340,7 +363,7 @@ pub fn run() {
             window_state::track(window, event);
             panel_window::track(window, event);
         })
-        .invoke_handler(tauri::generate_handler![rpc, quit, install_update, set_recent_projects])
+        .invoke_handler(tauri::generate_handler![rpc, quit, install_update, set_recent_projects, set_sidebar_hidden])
         .build(tauri::generate_context!())
         .expect("error while building ZParen")
         .run(|app, event| {
