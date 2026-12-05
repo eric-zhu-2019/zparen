@@ -207,6 +207,8 @@ pub struct Session {
     stdin: std::sync::Mutex<Option<ChildStdin>>,
     /// The last lines SBCL wrote to its own stdout and stderr, for saying why it died.
     tail: Tail,
+    /// The tasks that read those lines. Each ends when its pipe closes.
+    readers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 type Tail = Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
@@ -277,11 +279,10 @@ impl Session {
 
         let conn = Connection::connect(port).await.map_err(StartError::Connect)?;
         let tail = Tail::default();
-        forward_lines(stdout, conn.clone(), tail.clone());
-        forward_lines(stderr, conn.clone(), tail.clone());
+        let readers = std::sync::Mutex::new(vec![forward_lines(stdout, conn.clone(), tail.clone()), forward_lines(stderr, conn.clone(), tail.clone())]);
         let repl = Sexp::parse(r#"(swank-repl:create-repl nil :coding-system "utf-8-unix")"#).expect("static form");
         conn.rex(repl, "COMMON-LISP-USER", Thread::T).await.map_err(|e| StartError::Connect(std::io::Error::other(e)))?;
-        Ok(Session { conn, pid: child.id(), child: Arc::new(Mutex::new(child)), stdin: std::sync::Mutex::new(Some(stdin)), tail })
+        Ok(Session { conn, pid: child.id(), child: Arc::new(Mutex::new(child)), stdin: std::sync::Mutex::new(Some(stdin)), tail, readers })
     }
 
     pub fn close_stdin_for_test(&self) {
@@ -297,7 +298,8 @@ impl Session {
     }
 
     /// Why SBCL ended, as a sentence, then its last output on the lines after it.
-    /// It waits briefly for the process to be reaped.
+    /// It waits briefly for the process to be reaped, and then for its last
+    /// output to be read.
     pub async fn exit_report(&self) -> String {
         let mut status = None;
         for _ in 0..20 {
@@ -320,6 +322,12 @@ impl Session {
             }
             None => "Lisp closed its connection.".to_string(),
         };
+        if status.is_some() {
+            // The pipes can still hold output after the process ends. A child
+            // process that keeps a pipe open must not hold the report, so the wait is short.
+            let readers = std::mem::take(&mut *self.readers.lock().unwrap());
+            let _ = tokio::time::timeout(Duration::from_secs(1), futures::future::join_all(readers)).await;
+        }
         let tail: Vec<String> = self.tail.lock().unwrap().iter().cloned().collect();
         if tail.is_empty() { how } else { format!("{how}\n{}", tail.join("\n")) }
     }
@@ -327,7 +335,7 @@ impl Session {
 
 /// Text SBCL writes to its own stdout or stderr, such as output from threads
 /// that Swank does not redirect, shows up as "inferior" output.
-fn forward_lines<R>(mut lines: tokio::io::Lines<BufReader<R>>, conn: Connection, tail: Tail)
+fn forward_lines<R>(mut lines: tokio::io::Lines<BufReader<R>>, conn: Connection, tail: Tail) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -343,7 +351,7 @@ where
             line.push('\n');
             conn.emit(Event::Output { text: line, target: Some("inferior".into()) });
         }
-    });
+    })
 }
 
 /// Returns a cached core with Swank preloaded, building it on first use.
