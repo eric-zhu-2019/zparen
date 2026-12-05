@@ -16,6 +16,7 @@ import { SettingsScreen } from "./ui/Settings";
 import { Palette } from "./ui/Palette";
 import { BottomPanel, RightPanel, StatusBar } from "./ui/Panels";
 import { Sidebar } from "./ui/Sidebar";
+import { setWindowTheme } from "./ui/panelWindow";
 
 function useGlobalShortcuts() {
   useEffect(() => {
@@ -58,7 +59,7 @@ function useAppearance() {
     const kind = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     applyTheme(themeFor(kind, kind === "dark" ? darkTheme : lightTheme, allThemes(userThemes)));
     // The sidebar's material is drawn by macOS, in the window's appearance, not the page's.
-    if (inTauri) void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().setTheme(theme === "system" ? null : kind));
+    if (inTauri) setWindowTheme(theme === "system" ? null : kind);
   }, [theme, systemDark, lightTheme, darkTheme, userThemes]);
   useEffect(() => {
     document.documentElement.style.setProperty("--editor-font-size", `${fontSize}px`);

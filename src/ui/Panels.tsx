@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as actions from "../actions";
 import { activeDebugger, set, useStore, type State } from "../store";
 import { Chat } from "./Chat";
@@ -8,6 +9,8 @@ import { LearnPanel } from "./Learn";
 import { Icon } from "./Icon";
 import { EdgeHandle } from "./EdgeHandle";
 import { RIGHT_WIDTH, updateSettings, useSettings } from "../settings";
+import { FloatButton } from "./FloatButton";
+import { usePanelInWindow, usePanelWindow } from "./panelWindow";
 import { Repl } from "./Repl";
 import { ProfilePanel, TestsPanel, TracePanel } from "./Tools";
 import { shortcut } from "../keys";
@@ -28,6 +31,7 @@ export function Inspector() {
           <Icon name="refresh" />
         </button>
         <span className="title">Inspector</span>
+        <FloatButton />
         <button className="icon-btn" title="Close" onClick={() => set({ right: null })}>
           <Icon name="x" size={12} />
         </button>
@@ -74,15 +78,21 @@ function RightView({ view }: { view: RightView }) {
  * The right panel shows one view at a time. Each view opened stays, hidden,
  * behind a tab, so going back to it finds it as it was: the lesson, the
  * scroll position and the text being typed.
+ *
+ * It shows at the main window's right edge, or in a window of its own.
  */
 export function RightPanel() {
   const right = useStore((s) => s.right);
   const opened = useStore((s) => s.rightOpened);
   const rightWidth = useSettings((s) => s.rightWidth);
+  const own = usePanelInWindow();
+  const win = usePanelWindow(right && own ? RIGHT_NAMES[right] : null, rightWidth);
   if (!right) return null;
   const views = opened.includes(right) ? opened : [...opened, right];
+  const body = <RightViews right={right} views={views} />;
+  if (own && !win.failed) return win.host ? createPortal(<div className="right windowed" data-testid="right-panel">{body}</div>, win.host) : null;
   return (
-    <div className="right">
+    <div className="right" data-testid="right-panel">
       <EdgeHandle
         side="left"
         label="Panel width"
@@ -92,6 +102,15 @@ export function RightPanel() {
         fallback={RIGHT_WIDTH}
         onResize={(rightWidth) => updateSettings({ rightWidth })}
       />
+      {body}
+    </div>
+  );
+}
+
+/** The right panel's tabs, when it has more than one view, and its views. */
+function RightViews({ right, views }: { right: RightView; views: RightView[] }) {
+  return (
+    <>
       {views.length > 1 && (
         <div className="right-tabs" role="tablist" aria-label="Panels">
           {views.map((v) => (
@@ -113,7 +132,7 @@ export function RightPanel() {
           <RightView view={v} />
         </div>
       ))}
-    </div>
+    </>
   );
 }
 

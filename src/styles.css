@@ -283,6 +283,13 @@ textarea {
   min-height: 0;
 }
 
+/* In a window of its own, the panel fills it. */
+.right.windowed {
+  width: auto;
+  height: 100%;
+  border-left: none;
+}
+
 .right-tabs {
   display: flex;
   gap: 2px;
@@ -801,6 +808,32 @@ button.image-chip:hover {
 .cm-tooltip-autocomplete ul li[aria-selected] {
   background: var(--accent) !important;
   color: var(--accent-text) !important;
+}
+/* The selected completion's argument list and documentation, beside the list.
+   CodeMirror puts it inside the list's tooltip, just past its edge, so that tooltip
+   must not clip, and the list keeps the rounded corners itself. */
+.cm-tooltip.cm-tooltip-autocomplete {
+  overflow: visible;
+}
+.cm-tooltip-autocomplete > ul {
+  border-radius: 8px;
+}
+.cm-tooltip.cm-completionInfo {
+  margin-left: 6px;
+  max-width: 420px;
+  padding: 6px 10px;
+}
+.completion-info code {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.completion-info p {
+  margin: 4px 0 0;
+  color: var(--text-dim);
+  font-size: 12px;
 }
 .cm-panels {
   background: var(--bg-panel) !important;

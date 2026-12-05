@@ -1192,3 +1192,80 @@ with a package prefix is a symbol."
                "system")
               ;; Inside a DEFPACKAGE only its options above name packages; elsewhere #:name almost always does.
               ((and (equal marker "#:") (notany (lambda (l) (head-in l *define-package-forms*)) lists)) "package"))))))
+
+;;; Symbol completion: Swank's fuzzy matches, with what the editor needs to
+;;; order them and to show each one's argument list and documentation.
+
+(defun completion-name (string)
+  "STRING without its package prefix."
+  (let ((colon (position #\: string :from-end t)))
+    (if colon (subseq string (1+ colon)) string)))
+
+(defun internal-package-p (package)
+  "True for SBCL's and Swank's own packages."
+  (let ((name (package-name package)))
+    (or (uiop:string-prefix-p "SB-" name) (uiop:string-prefix-p "SWANK" name))))
+
+(defun printed-arglist (symbol)
+  "SYMBOL's argument list as text, when it names a function or macro."
+  (when (fboundp symbol)
+    (let ((arglist (swank/backend:arglist symbol)))
+      (unless (eq arglist :not-available)
+        (labels ((plain (x)
+                   ;; Parameter names without the package they were read in.
+                   (cond ((and (symbolp x) x (not (keywordp x))) (make-symbol (symbol-name x)))
+                         ((consp x) (cons (plain (car x)) (plain (cdr x))))
+                         (t x))))
+          (let ((*print-case* :downcase)
+                (*print-gensym* nil)
+                (*print-pretty* nil)
+                (*print-length* nil)
+                (*print-level* nil))
+            (if arglist (prin1-to-string (plain arglist)) "()")))))))
+
+(defun first-doc-line (symbol)
+  "The first line of SYMBOL's documentation as a function, variable or type."
+  (let ((doc (or (documentation symbol 'function) (documentation symbol 'variable) (documentation symbol 'type))))
+    (when doc
+      (let ((line (string-trim " " (subseq doc 0 (position #\Newline doc)))))
+        (if (> (length line) 160) (concatenate 'string (subseq line 0 157) "...") line)))))
+
+(defun completions (prefix raw-form)
+  "Completions of PREFIX in the buffer's package, best first, each a list of
+the label, Swank's flags, a rank, the argument list and the first line of the
+documentation. Rank 0 is a keyword argument of the call around the cursor,
+which RAW-FORM gives in the shape swank:autodoc takes. Rank 1 is a symbol of
+the buffer's package, rank 3 one of SBCL's or Swank's own or a name that
+starts with %, and rank 2 any other. Names that start with % are left out
+unless PREFIX's name does, or nothing else matches. A PREFIX of only a colon
+gets the keyword arguments alone."
+  (let* ((own swank::*buffer-package*)
+         (keywords (when (and raw-form (uiop:string-prefix-p ":" prefix))
+                     (mapcar #'string-downcase
+                             (first (ignore-errors (swank:completions-for-keyword prefix raw-form))))))
+         (fuzzy (unless (string= prefix ":")
+                  (first (swank:fuzzy-completions prefix (package-name own) :limit 80))))
+         (entries
+           (loop for (label nil nil flags) in fuzzy
+                 for package-p = (char= (char flags 7) #\p)
+                 for symbol = (unless package-p (ignore-errors (swank::parse-symbol label own)))
+                 for home = (if symbol
+                                (symbol-package symbol)
+                                (find-package (string-upcase (string-right-trim ":" label))))
+                 unless (member label keywords :test #'string-equal)
+                   collect (list label
+                                 flags
+                                 (cond ((and symbol (eq home own)) 1)
+                                       ((or (and home (internal-package-p home))
+                                            (and (not package-p) (uiop:string-prefix-p "%" (completion-name label))))
+                                        3)
+                                       (t 2))
+                                 (and symbol (ignore-errors (printed-arglist symbol)))
+                                 (and symbol (ignore-errors (first-doc-line symbol))))))
+         (hidden (lambda (entry)
+                   (and (not (char= (char (second entry) 7) #\p))
+                        (uiop:string-prefix-p "%" (completion-name (first entry))))))
+         (shown (if (uiop:string-prefix-p "%" (completion-name prefix))
+                    entries
+                    (or (remove-if hidden entries) entries))))
+    (append (mapcar (lambda (k) (list k "" 0 nil nil)) keywords) shown)))

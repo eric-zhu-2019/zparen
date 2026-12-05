@@ -5,6 +5,7 @@ import { trimDoc } from "../editor/hover";
 import type { SymbolInfo } from "../protocol/SymbolInfo";
 import { set, useStore } from "../store";
 import { openExternal } from "../platform";
+import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
 
 type Shown = {
@@ -224,6 +225,7 @@ export function DocsPanel() {
         <label className="check-label" title="Show the symbol at the editor's cursor">
           <input type="checkbox" checked={follow} onChange={(e) => set((s) => ({ docs: { ...s.docs, follow: e.target.checked } }))} /> Follow cursor
         </label>
+        <FloatButton />
         <button className="icon-btn" title="Close" onClick={() => set({ right: null })}>
           <Icon name="x" size={12} />
         </button>

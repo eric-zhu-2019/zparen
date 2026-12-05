@@ -30,7 +30,7 @@ import { isMarkdown } from "./ui/MarkdownPreview";
 import { reindentForm } from "./editor/indent";
 import { renameAtCursor } from "./editor/rename";
 import { structuralCommands } from "./editor/structural";
-import { useSettings } from "./settings";
+import { toggleRightWindow, useSettings } from "./settings";
 import { activeDebugger, get, set } from "./store";
 import { toggleBreakpoint } from "./editor/breakpoints";
 import { displayKey, keyParts, modClick, platform, TEST_KEY } from "./os";
@@ -110,6 +110,7 @@ export const bindings: Binding[] = [
   { id: "close-tab", label: "Close the file", category: "Editing", key: "Mod-w", scope: "window", run: () => get().activeTab && actions.requestCloseTab(get().activeTab!) },
   { id: "next-panel", label: "Next tab in the right panel", category: "Window", key: "Ctrl-Tab", scope: "window", when: () => get().rightOpened.length > 1 && get().right !== null, run: () => actions.cycleRight(1) },
   { id: "previous-panel", label: "Previous tab in the right panel", category: "Window", key: "Ctrl-Shift-Tab", scope: "window", when: () => get().rightOpened.length > 1 && get().right !== null, run: () => actions.cycleRight(-1) },
+  { id: "panel-window", label: "Move the right panel to its own window, or back", category: "Window", scope: "window", when: () => get().right !== null, run: toggleRightWindow },
   { id: "settings", label: "Settings", category: "Window", key: "Mod-,", scope: "window", run: () => set({ palette: null, settingsOpen: true }) },
   { id: "palette", label: "Command palette", category: "Window", key: "Mod-Shift-p", scope: "window", run: () => set({ palette: "commands" }) },
   { id: "help", label: "Keyboard shortcuts", category: "Window", key: "Mod-Shift-/", scope: "window", run: () => set({ palette: null, help: true }) },

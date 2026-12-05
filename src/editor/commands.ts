@@ -6,9 +6,11 @@ import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
 import * as actions from "../actions";
 import { autodocForm, enclosingLists, formAtOrBefore, isSymbolChar, listEnd, packageAt, symbolAt } from "../lisp/forms";
+import { type Choice, orderCompletions } from "./completionOrder";
+import type { Completion as LispCompletion } from "../protocol/Completion";
 import { definitions, formBefore } from "../lisp/tree";
 import { designatorToken } from "../lisp/designators";
-import { localBinding } from "../lisp/scope";
+import { localBinding, localsAt } from "../lisp/scope";
 import type { Fix } from "../protocol/Fix";
 import type { Note } from "../protocol/Note";
 import { appendTranscript, set, useStore } from "../store";
@@ -373,17 +375,58 @@ export async function lispCompletions(ctx: CompletionContext): Promise<Completio
   let from = pos;
   while (from > 0 && isSymbolChar(text[from - 1])) from--;
   const prefix = text.slice(from, pos).replace(/^#'/, "");
-  if (prefix.length < 2 && !ctx.explicit) return null;
+  // A colon alone opens the list only for the keyword arguments of the call around it.
+  const keyword = prefix.startsWith(":");
+  if (prefix.length < 2 && !ctx.explicit && prefix !== ":") return null;
   if (/^[0-9]/.test(prefix)) return null;
   const pkg = statePackage(ctx.state, text, pos);
-  const r = await actions.lisp({ op: "complete", prefix, package: pkg }).catch(() => null);
+  const form = keyword ? autodocForm(text, pos) : null;
+  const r = await actions.lisp({ op: "complete", prefix, package: pkg, form }).catch(() => null);
   if (ctx.aborted || !r || r.kind !== "completions") return null;
-  const options: Completion[] = r.items.map((c, i) => ({
+  const top = formAtOrBefore(text, pos);
+  const start = top && top.from <= pos ? top.from : pos;
+  const end = top && top.from <= pos ? (listEnd(text, top.from) ?? text.length) : pos;
+  const locals = keyword ? [] : localsAt(text.slice(start, end), pos - start);
+  const choices = orderCompletions(r.items, prefix, locals, keyword ? [] : symbolDefinitions(text)).slice(0, 99);
+  if (choices.length === 0) return null;
+  const options: Completion[] = choices.map((c, i) => ({
     label: c.label,
-    type: completionType(c.flags),
+    type: choiceType(c),
+    detail: c.item?.rank === 0 ? "argument" : c.local ? "local" : c.item ? undefined : "this file",
+    info: c.item?.arglist || c.item?.doc ? () => completionInfo(c.label, c.item!) : undefined,
     boost: -i,
   }));
   return { from: ctx.pos - prefix.length, options, filter: false };
+}
+
+/** The file's top-level definitions of symbols, not of packages or systems. */
+const symbolDefinitions = (text: string) => definitions(text).filter((d) => !/package|system/.test(d.kind) && /^[^#:"|]/.test(d.name));
+
+const DEFINED_TYPES: Record<string, string> = { defun: "function", defgeneric: "function", defmacro: "keyword", defclass: "class", defstruct: "class", deftype: "type" };
+
+function choiceType(c: Choice): string {
+  if (c.item?.rank === 0) return "property";
+  if (c.local) return c.local;
+  if (c.item) return completionType(c.item.flags);
+  return DEFINED_TYPES[c.defined ?? ""] ?? (c.defined?.startsWith("def") ? "variable" : "text");
+}
+
+/** The selected completion's argument list, as a call, and its documentation's first line. */
+function completionInfo(label: string, item: LispCompletion): Node {
+  const dom = document.createElement("div");
+  dom.className = "completion-info";
+  if (item.arglist) {
+    const call = document.createElement("code");
+    const args = item.arglist === "()" ? "" : ` ${item.arglist.slice(1, -1)}`;
+    call.textContent = `(${label}${args})`;
+    dom.append(call);
+  }
+  if (item.doc) {
+    const doc = document.createElement("p");
+    doc.textContent = item.doc;
+    dom.append(doc);
+  }
+  return dom;
 }
 
 let hintTimer: ReturnType<typeof setTimeout> | undefined;

@@ -20,8 +20,9 @@ const labels = (view: EditorView) => editorMenu(view).flatMap((i) => (i ? [i.lab
 describe("the editor's context menu", () => {
   it("offers the assistant, Lisp commands, and Cut and Copy for a selection", () => {
     const view = editor(EditorSelection.single(0, 26));
-    expect(ids(view)).toEqual(["explain", "ask", "-", "eval", "compile", "inspect", "profile", "-", "cut", "copy"]);
+    expect(ids(view)).toEqual(["explain", "review", "ask", "-", "eval", "compile", "inspect", "profile", "-", "cut", "copy"]);
     expect(labels(view)).toContain("Explain This Code");
+    expect(labels(view)).toContain("Review and Fix This Code");
     expect(labels(view)).toContain("Evaluate Selection");
     expect(codeLabel(view)).toBe("the selection in main.lisp:1–2");
     expect(contextOf(view)?.formLabel, "the assistant is told it is a selection").toBe("The selection");
@@ -29,7 +30,7 @@ describe("the editor's context menu", () => {
 
   it("offers the symbol's commands on a symbol, and no Cut or Copy without a selection", () => {
     const view = editor(EditorSelection.single(CODE.indexOf("twice 21") + 2));
-    expect(ids(view)).toEqual(["explain", "ask", "-", "eval", "compile", "macroexpand", "inspect", "profile", "-", "definition", "references", "describe", "docs", "rename", "trace", "disassemble"]);
+    expect(ids(view)).toEqual(["explain", "review", "ask", "-", "eval", "compile", "macroexpand", "inspect", "profile", "-", "definition", "references", "describe", "docs", "rename", "trace", "disassemble"]);
     expect(labels(view)).toContain("Explain This Form");
     expect(codeLabel(view)).toBe("the form at main.lisp:4");
     expect(contextOf(view)?.formLabel, "a form at the cursor needs no label").toBeUndefined();
@@ -43,6 +44,7 @@ describe("the editor's context menu", () => {
 
   it("leaves out what would change a read-only file", () => {
     expect(ids(editor(EditorSelection.single(0, 26), true))).not.toContain("cut");
+    expect(ids(editor(EditorSelection.single(0, 26), true)), "the assistant cannot fix a read-only file").not.toContain("review");
     expect(ids(editor(EditorSelection.single(CODE.indexOf("twice 21") + 2), true))).not.toContain("rename");
   });
 

@@ -292,9 +292,10 @@ test("a right-click in the editor offers the assistant and Lisp commands", async
   await page.mouse.move(box.x + box.width - 4, y, { steps: 5 });
   await page.mouse.up();
   await page.mouse.click(box.x + 60, y, { button: "right" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Explain This Code", "Ask Assistant About It…", "Evaluate Selection", "Compile Selection", "Inspect Value", "Profile Selection", "Cut", "Copy"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Explain This Code", "Review and Fix This Code", "Ask Assistant About It…", "Evaluate Selection", "Compile Selection", "Inspect Value", "Profile Selection", "Cut", "Copy"]);
   await expect(menu.getByRole("menuitem").first(), "the first item has focus, for the arrow keys").toBeFocused();
   await shots(page, "06-editor-menu");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
@@ -317,6 +318,14 @@ test("a right-click in the editor offers the assistant and Lisp commands", async
   await symbol.click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Evaluate Form" }).click();
   await expect(page.locator(".cm-inline-result")).toHaveText(/GREET/);
+
+  // Review and Fix sends the code to the assistant at once, with where it is.
+  await symbol.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Review and Fix This Form" }).click();
+  await expect(page.locator(".chat-user").last()).toContainText(/Review the form at main\.lisp:\d+\. Look for bugs/);
+  // The assistant's conversation outlives the project; the next test starts its own.
+  await page.getByTitle("New conversation").click();
+  await expect(page.locator(".chat-user")).toHaveCount(0);
 });
 
 test("assistant runs tools in the live image and its code can be inserted", async ({ page }) => {
@@ -2264,7 +2273,7 @@ test("the sidebar and the right panel resize by their edges, and keep their widt
   expect(await width(right), "dragging the right panel's edge left widens it").toBe(rightBefore + 120);
 });
 
-test("package and system names complete where code names them", async ({ page }) => {
+test("completion of package, system and symbol names", async ({ page }) => {
   const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
   await fresh(page);
   await page.getByRole("button", { name: "New Project" }).click();
@@ -2291,6 +2300,33 @@ test("package and system names complete where code names them", async ({ page })
   await page.keyboard.press("Escape");
   await page.keyboard.type("O(in-package :zen-c");
   await expect(options.first(), "and the project's own").toContainText("zen-comp", { timeout: 10_000 });
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+
+  // Symbols: locals and the file's own names first, the call's keyword arguments, and each one's argument list.
+  const list = page.locator(".cm-tooltip-autocomplete");
+  const next = async (text: string) => {
+    await page.keyboard.press("Escape");
+    if (await list.isVisible()) await page.keyboard.press("Escape");
+    await page.keyboard.type(`Go${text}`);
+  };
+  await next("(defun scale-rows (rows &key factor) (let ((total-count 0)) (tot");
+  await expect(options.first(), "a local in scope comes first").toContainText("total-count", { timeout: 10_000 });
+  await expect(options.first()).toContainText("local");
+  await next("(scal");
+  await expect(options.first(), "then a name the file defines, though Lisp does not know it yet").toContainText("scale-rows", { timeout: 10_000 });
+  await expect(list).toContainText("scale-float");
+  await next("(find 1 '(1) :te");
+  await expect(options.nth(0), "the call's keyword arguments come first").toContainText(":test", { timeout: 10_000 });
+  await expect(options.nth(1)).toContainText(":test-not");
+  await expect(options.nth(0)).toContainText("argument");
+  await next("(mapc");
+  await expect(options.first()).toContainText("mapc", { timeout: 10_000 });
+  await expect(page.locator(".cm-completionInfo"), "the selected name's argument list and documentation").toContainText("(mapc function list &rest more-lists)");
+  await expect(page.locator(".cm-completionInfo")).toContainText("Apply FUNCTION to successive");
+  await expect(list, "SBCL's names that start with % stay out").not.toContainText("%make");
+  await shots(page, "completion");
 });
 
 test("a new session loads the systems the last one loaded, and ⌘B loads a file's dependencies", async ({ page }) => {
@@ -2560,6 +2596,70 @@ test("the right panel keeps a tab for each view opened, and each view stays as i
   await expect(page.locator(".workspace > .right"), "Close closes the panel").toHaveCount(0);
   await page.getByTitle(`Inspector (${shown("⌥⌘I", "Ctrl+Alt+I")})`).click();
   await expect(tabs.getByRole("tab"), "and its tabs come back with it").toHaveText(["Learn", "Assistant", "Docs", "Inspector"]);
+});
+
+test("the right panel moves to a window of its own and back, and keeps what it holds", async ({ page }) => {
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("zen-panel-window");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press("ControlOrMeta+l");
+  const editor = page.locator(".editor-host").first();
+  const docked = (await editor.boundingBox())!.width;
+  await page.locator(".chat-input textarea").fill("kept while it moves");
+
+  const opening = page.waitForEvent("popup");
+  await page.getByTestId("right-panel").getByRole("button", { name: "Move the panel to its own window" }).click();
+  const win = await opening;
+  await expect(page.getByTestId("right-panel"), "the main window no longer shows it").toHaveCount(0);
+  await expect.poll(async () => (await editor.boundingBox())!.width, "the editor takes its column").toBeGreaterThan(docked + 100);
+  const panel = win.getByTestId("right-panel");
+  await expect(panel.locator(".right-header .title")).toHaveText("Assistant");
+  await expect(win, "the window is named after the view").toHaveTitle("Assistant");
+  await expect(win.locator(".chat-input textarea"), "the chat keeps what was typed").toHaveValue("kept while it moves");
+  expect(await win.locator(".right-header").evaluate((e) => getComputedStyle(e).borderBottomStyle), "with the app's styles").toBe("solid");
+  await win.locator(".chat-input textarea").fill("typed in the panel's window");
+  const bg = (p: Page) => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg"));
+  expect(await bg(win), "and the theme's colors").toBe(await bg(page));
+
+  // The app's shortcuts work in it, and the panel's tabs too.
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await page.getByPlaceholder("Type a command…").fill("Toggle Documentation");
+  await page.keyboard.press("Enter");
+  await expect(win.getByRole("tablist", { name: "Panels" }).getByRole("tab")).toHaveText(["Assistant", "Docs"]);
+  await expect(win).toHaveTitle("Docs");
+  await win.locator(".chat-input textarea").press("Control+Tab");
+  await expect(win.getByRole("tab", { name: "Assistant" }), "⌃Tab in the panel's window").toHaveAttribute("aria-selected", "true");
+
+  // Back into the main window, with what was typed.
+  const closed = win.waitForEvent("close");
+  await panel.locator(".right-view:not([hidden])").getByRole("button", { name: "Move the panel back into the main window" }).click();
+  await closed;
+  await expect(page.getByTestId("right-panel").locator(".chat-input textarea")).toHaveValue("typed in the panel's window");
+
+  // Closing the window closes the panel, and the next one opens in a window again.
+  const again = page.waitForEvent("popup");
+  await page.getByTestId("right-panel").locator(".right-view:not([hidden])").getByRole("button", { name: "Move the panel to its own window" }).click();
+  const second = await again;
+  await expect(second.getByTestId("right-panel")).toBeVisible();
+  await second.close();
+  await expect(page.getByTestId("right-panel")).toHaveCount(0);
+  const third = page.waitForEvent("popup");
+  await page.keyboard.press("ControlOrMeta+l");
+  const last = await third;
+  await expect(last.getByTestId("right-panel")).toBeVisible();
+
+  // The command palette moves it back too.
+  const gone = last.waitForEvent("close");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await page.getByPlaceholder("Type a command…").fill("Move the Panel Back");
+  await expect(page.locator(".palette .item.selected")).toContainText("Move the Panel Back into the Main Window");
+  await page.keyboard.press("Enter");
+  await gone;
+  await expect(page.getByTestId("right-panel")).toBeVisible();
 });
 
 test("the panel font size sets the text of the Assistant and Learn Lisp panels, and nothing else", async ({ page }) => {

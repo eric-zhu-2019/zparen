@@ -93,6 +93,9 @@ export function commands(openNew: () => void): Command[] {
     { id: "learn-continue", label: "Continue Lisp Course", run: () => void continueOrOpenCourse() },
     { id: "learn-new", label: "New Lisp Course Project…", run: () => set({ newProject: "course" }) },
     { id: "assistant", label: "Toggle AI Assistant", keys: shortcut("assistant"), run: () => set({ right: get().right === "assistant" ? null : "assistant" }) },
+    ...(s.right && s.panelRoom
+      ? [{ id: "panel-window", label: settings.rightWindow ? "Move the Panel Back into the Main Window" : "Move the Panel to Its Own Window", run: () => updateSettings({ rightWindow: !settings.rightWindow }) }]
+      : []),
     { id: "trace", label: "Show Traced Calls", run: () => set({ bottom: "trace" }) },
     ...(s.traces.specs.length ? [{ id: "untrace", label: "Untrace All Functions", run: actions.untraceAll }] : []),
     s.profiling === "all"

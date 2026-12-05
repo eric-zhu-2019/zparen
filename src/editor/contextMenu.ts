@@ -35,6 +35,10 @@ export const EXPLAIN = "Explain what this code does, step by step, and point out
 /** What the assistant is asked about text from the REPL, which can be code, output, a result or an error. */
 export const EXPLAIN_REPL = "Explain this REPL text step by step: what the code does, and what its output, result or error means.";
 
+/** What the assistant is asked to do with code the user wants reviewed and fixed, after where the code is. */
+export const REVIEW =
+  "Look for bugs, wrong results, unhandled cases and code that is hard to follow. Name each problem in a sentence, then fix it in the file. If nothing needs a fix, say so.";
+
 /** How the chat names the code a menu item is about: the selection or the form, and where it is. */
 export function codeLabel(view: EditorView): string {
   const sel = view.state.selection.main;
@@ -55,6 +59,19 @@ export function askNow(context: EditorContext, label: string, question: string) 
 /** Opens the assistant with CONTEXT attached, for the user to type a question. */
 export function askAbout(context: EditorContext, label: string) {
   set({ right: "assistant", chatAbout: { context, label } });
+}
+
+/**
+ * Asks the assistant to review VIEW's selection, or the form at its cursor, and
+ * fix the file. While the assistant is busy, it attaches the code instead.
+ */
+function reviewAndFix(view: EditorView) {
+  const path = viewPath.get(view);
+  const context = contextOf(view);
+  if (!path || !context) return;
+  const label = codeLabel(view);
+  if (get().chatBusy) return askAbout(context, label);
+  void actions.askToFix(path, `Review ${label}. ${REVIEW}`, context);
 }
 
 /** Runs F with VIEW's selection or form, when it has one. */
@@ -82,6 +99,7 @@ export function editorMenu(view: EditorView): Menu {
   const what = picked ? "Selection" : "Form";
   const items: Menu = [
     { id: "explain", label: picked ? "Explain This Code" : "Explain This Form", run: withCode((c, l) => askNow(c, l, EXPLAIN)) },
+    ...(view.state.readOnly ? [] : [{ id: "review", label: picked ? "Review and Fix This Code" : "Review and Fix This Form", run: reviewAndFix }]),
     { id: "ask", label: "Ask Assistant About It…", run: withCode(askAbout) },
     null,
     { id: "eval", label: `Evaluate ${what}`, run: evalForm },

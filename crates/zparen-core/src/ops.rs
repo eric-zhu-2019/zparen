@@ -19,8 +19,9 @@ pub enum Op {
     CompileFile { path: String, load: bool },
     #[serde(rename_all = "camelCase")]
     LoadFile { path: String },
+    /// `form` is the call around the cursor, as for `Autodoc`, for its keyword arguments.
     #[serde(rename_all = "camelCase")]
-    Complete { prefix: String, package: String },
+    Complete { prefix: String, package: String, form: Option<Vec<AutodocArg>> },
     #[serde(rename_all = "camelCase")]
     Autodoc { form: Vec<AutodocArg>, package: String },
     #[serde(rename_all = "camelCase")]
@@ -419,9 +420,14 @@ pub struct SourceLocation {
 #[ts(export)]
 pub struct Completion {
     pub label: String,
-    pub score: f64,
-    /// Swank's classification string, such as "-f---m--" for a macro.
+    /// Swank's classification string, such as "-f---m--" for a macro. Empty for a keyword argument.
     pub flags: String,
+    /// 0 for a keyword argument of the call, 1 for a symbol of the buffer's package,
+    /// 3 for SBCL's and Swank's own, and 2 for the rest.
+    pub rank: u8,
+    pub arglist: Option<String>,
+    /// The first line of the documentation.
+    pub doc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
@@ -532,8 +538,11 @@ impl Op {
             ),
             CompileFile { path, load } => (rpc("swank:compile-file-for-emacs", [s(path), Sexp::bool(*load)]), t),
             LoadFile { path } => (rpc("swank:load-file", [s(path)]), t),
-            Complete { prefix, package } => (
-                rpc("swank:fuzzy-completions", [s(prefix), s(package), Sexp::kw("limit"), Sexp::Int(80)]),
+            Complete { prefix, form, .. } => (
+                rpc(
+                    "zparen::completions",
+                    [s(prefix), form.as_ref().map(|f| quote(Sexp::List(f.iter().map(autodoc_sexp).collect()))).unwrap_or(Sexp::Nil)],
+                ),
                 t,
             ),
             Autodoc { form, .. } => (
@@ -720,14 +729,13 @@ impl Op {
             Complete { .. } => Reply::Completions {
                 items: v
                     .items()
-                    .first()
-                    .map(Sexp::items)
-                    .unwrap_or_default()
                     .iter()
                     .map(|c| Completion {
                         label: str_at(c, 0),
-                        score: str_at(c, 1).parse().unwrap_or(0.0),
-                        flags: str_at(c, 3),
+                        flags: str_at(c, 1),
+                        rank: c.items().get(2).and_then(Sexp::as_int).unwrap_or(2) as u8,
+                        arglist: c.items().get(3).and_then(Sexp::as_str).map(String::from),
+                        doc: c.items().get(4).and_then(Sexp::as_str).map(String::from),
                     })
                     .collect(),
             },

@@ -6162,6 +6162,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 name = "zparen"
 version = "0.1.13"
 dependencies = [
+ "objc2",
  "serde",
  "serde_json",
  "tauri",

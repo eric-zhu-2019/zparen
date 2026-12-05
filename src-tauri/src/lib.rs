@@ -1,3 +1,4 @@
+mod panel_window;
 mod window_state;
 
 use std::path::PathBuf;
@@ -284,6 +285,7 @@ pub fn run() {
             // A Mac without SBCL uses the one the app carries, if it was built with one.
             let bundled = app.path().resource_dir().map(|d| d.join("sbcl")).unwrap_or_default();
             let config = SessionConfig::new(resources_dir(app)).with_bundled_sbcl(&bundled);
+            app.manage(panel_window::Dock::default());
             window_state::create_main_window(app, &config.data_dir)?;
             let wb = Workbench::new(config);
             let mut events = wb.subscribe();
@@ -334,7 +336,10 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(window_state::track)
+        .on_window_event(|window, event| {
+            window_state::track(window, event);
+            panel_window::track(window, event);
+        })
         .invoke_handler(tauri::generate_handler![rpc, quit, install_update, set_recent_projects])
         .build(tauri::generate_context!())
         .expect("error while building ZParen")
