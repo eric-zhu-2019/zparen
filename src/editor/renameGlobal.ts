@@ -75,7 +75,8 @@ export async function planGlobalRename(token: string, pkg: string, newName: stri
       .filter((f) => f.spots.length > 0),
   };
   if (plan.files.length === 0) return `Found no uses of ${symbol} in the project.`;
-  set({ renamePlan: plan, sidebar: "search" });
+  set({ renamePlan: plan });
+  actions.showSidebar("search");
   return null;
 }
 

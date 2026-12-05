@@ -157,6 +157,7 @@ export default function App() {
   const openNew = () => set({ newProject: true });
   const split = useSplitter();
   const sidebarWidth = useSettings((s) => s.sidebarWidth);
+  const sidebarHidden = useSettings((s) => s.sidebarHidden);
   const rightWidth = useSettings((s) => s.rightWidth);
   useGlobalShortcuts();
   useAppearance();
@@ -169,8 +170,8 @@ export default function App() {
     <div className="app">
       <TitleBar />
       {project ? (
-        <div className="workspace" style={{ "--sidebar-w": `${sidebarWidth}px`, "--right-w": `${rightWidth}px` } as React.CSSProperties}>
-          <Sidebar />
+        <div className={`workspace${sidebarHidden ? " no-sidebar" : ""}`} style={{ "--sidebar-w": `${sidebarWidth}px`, "--right-w": `${rightWidth}px` } as React.CSSProperties}>
+          {!sidebarHidden && <Sidebar />}
           <main className="center" style={{ "--bottom-h": `${split.height}px` } as React.CSSProperties}>
             <EditorPanes hasTabs={hasTabs} />
             <div className="splitter" onMouseDown={split.start} />

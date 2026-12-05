@@ -30,7 +30,7 @@ import { isMarkdown } from "./ui/MarkdownPreview";
 import { reindentForm } from "./editor/indent";
 import { renameAtCursor } from "./editor/rename";
 import { structuralCommands } from "./editor/structural";
-import { toggleRightWindow, useSettings } from "./settings";
+import { toggleRightWindow, toggleSidebar, useSettings } from "./settings";
 import { activeDebugger, get, set } from "./store";
 import { toggleBreakpoint } from "./editor/breakpoints";
 import { displayKey, keyParts, modClick, platform, TEST_KEY } from "./os";
@@ -100,7 +100,7 @@ export const bindings: Binding[] = [
   { id: "forward", label: "Go forward", category: "Navigation", key: "Ctrl-Shift-o", linux: "Alt-ArrowRight", note: "also in Vim", linuxNote: "", scope: "window", run: () => void actions.goForward() },
   { id: "files", label: "Go to file", category: "Navigation", key: "Mod-p", scope: "window", run: () => get().status.project && set({ palette: "files" }) },
   { id: "symbols", label: "Go to definition in file", category: "Navigation", key: "Mod-Shift-o", scope: "window", run: () => get().activeTab && set({ palette: "symbols" }) },
-  { id: "search", label: "Search in project", category: "Navigation", key: "Mod-Shift-f", scope: "window", run: () => get().status.project && set({ sidebar: "search" }) },
+  { id: "search", label: "Search in project", category: "Navigation", key: "Mod-Shift-f", scope: "window", run: () => get().status.project && actions.showSidebar("search") },
   { id: "rename", label: "Rename the symbol", category: "Editing", key: "F2", vim: ",r", note: "a local in its form, a global across the project", scope: "editor", run: renameAtCursor },
   { id: "reindent", label: "Reindent the top-level form", category: "Editing", key: "Mod-Alt-l", linux: "Mod-Shift-i", note: "Vim: =aF, or == for a line", scope: "editor", run: (v) => reindentForm(v) },
   { id: "save", label: "Save", category: "Editing", key: "Mod-s", vim: ":w", scope: "editor", run: save },
@@ -110,6 +110,8 @@ export const bindings: Binding[] = [
   { id: "close-tab", label: "Close the file", category: "Editing", key: "Mod-w", scope: "window", run: () => get().activeTab && actions.requestCloseTab(get().activeTab!) },
   { id: "next-panel", label: "Next tab in the right panel", category: "Window", key: "Ctrl-Tab", scope: "window", when: () => get().rightOpened.length > 1 && get().right !== null, run: () => actions.cycleRight(1) },
   { id: "previous-panel", label: "Previous tab in the right panel", category: "Window", key: "Ctrl-Shift-Tab", scope: "window", when: () => get().rightOpened.length > 1 && get().right !== null, run: () => actions.cycleRight(-1) },
+  // On macOS, the View menu's item takes the key before the page sees it.
+  { id: "sidebar", label: "Show or hide the sidebar", category: "Window", key: "Ctrl-Mod-s", linux: "Mod-Shift-e", note: "or View ▸ Hide Sidebar", linuxNote: "", scope: "window", when: () => !(inTauri && platform.mac), run: toggleSidebar },
   { id: "panel-window", label: "Move the right panel to its own window, or back", category: "Window", scope: "window", when: () => get().right !== null, run: toggleRightWindow },
   { id: "settings", label: "Settings", category: "Window", key: "Mod-,", scope: "window", run: () => set({ palette: null, settingsOpen: true }) },
   { id: "palette", label: "Command palette", category: "Window", key: "Mod-Shift-p", scope: "window", run: () => set({ palette: "commands" }) },

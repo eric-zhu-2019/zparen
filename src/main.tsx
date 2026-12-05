@@ -11,7 +11,7 @@ import { markTour, openTour } from "./tour";
 import { initParinfer } from "./editor/parinfer";
 import "./styles.css";
 import { clearRecentProjects, loadedSystems, rememberLoaded, syncRecentMenu } from "./platform";
-import { useSettings } from "./settings";
+import { toggleSidebar, useSettings } from "./settings";
 import { guardWindowClose } from "./ui/Dialog";
 import { platform } from "./os";
 
@@ -90,6 +90,7 @@ const MENU: Record<string, () => void> = {
   "help-learn": () => set({ right: get().right === "learn" ? null : "learn" }),
   "help-report": () => void copyDiagnostics(),
   settings: () => set({ palette: null, settingsOpen: true }),
+  "toggle-sidebar": toggleSidebar,
 };
 
 type UpdateNews = { kind: "available" | "current" | "unconfigured" | "package" | "error"; version: string; notes: string };
@@ -119,6 +120,11 @@ if (inTauri) {
   const { listen } = await import("@tauri-apps/api/event");
   await listen<string>("menu", (e) => (e.payload.startsWith("recent:") ? void requestOpenProject(e.payload.slice(7)) : MENU[e.payload]?.()));
   void syncRecentMenu();
+  // The View menu says Hide Sidebar or Show Sidebar, for what it does now.
+  const { invoke } = await import("@tauri-apps/api/core");
+  const nameSidebarItem = (hidden: boolean) => void invoke("set_sidebar_hidden", { hidden }).catch(() => null);
+  nameSidebarItem(useSettings.getState().sidebarHidden);
+  useSettings.subscribe((s, before) => s.sidebarHidden !== before.sidebarHidden && nameSidebarItem(s.sidebarHidden));
   await listen<UpdateNews>("update", (e) => announceUpdate(e.payload));
 }
 

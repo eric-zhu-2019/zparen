@@ -3,7 +3,7 @@ import * as actions from "../actions";
 import { openExternal, pickFile, pickFolder, recentProjects } from "../platform";
 import type { NewDeps } from "../protocol/NewDeps";
 import type { NewLanguage } from "../protocol/NewLanguage";
-import { useSettings } from "../settings";
+import { toggleSidebar, useSettings } from "../settings";
 import { set, useStore } from "../store";
 import { Icon } from "./Icon";
 import { createCourse, findCourse, openCourse } from "../learn/learn";
@@ -31,6 +31,7 @@ export function TitleBar() {
 
   return (
     <header className="titlebar" data-tauri-drag-region>
+      {status.project && <SidebarButton />}
       {status.project ? <ProjectMenu name={status.project.name} root={status.project.root} /> : (
         <span className="project-name" data-tauri-drag-region>
           ZParen
@@ -82,6 +83,17 @@ export function TitleBar() {
         <Icon name="sparkle" />
       </button>
     </header>
+  );
+}
+
+/** The title bar's button that hides the left sidebar, or shows it again. */
+function SidebarButton() {
+  const hidden = useSettings((s) => s.sidebarHidden);
+  const label = hidden ? "Show sidebar" : "Hide sidebar";
+  return (
+    <button className="icon-btn" title={`${label} (${shortcut("sidebar")})`} aria-label={label} onClick={toggleSidebar}>
+      <Icon name="sidebar" />
+    </button>
   );
 }
 
