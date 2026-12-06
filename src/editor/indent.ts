@@ -6,7 +6,7 @@ import { type IndentContext, indentService } from "@codemirror/language";
 import { regionOf, toRegion } from "./region";
 import { type EditorState, type Extension, Facet, type StateCommand, type Text, type TransactionSpec } from "@codemirror/state";
 import { forms, parse, parseRange, type Node } from "../lisp/tree";
-import type { Syntax } from "../lisp/syntax";
+import type { Syntax, SyntaxName } from "../lisp/syntax";
 import { syntaxOf } from "./syntax";
 
 /** Indentation specs from Swank: lowercase symbol name to a SLIME spec as JSON. */
@@ -103,6 +103,80 @@ const BUILTIN: Record<string, Spec> = {
   "with-slots": AS("multiple-value-bind"),
   "with-standard-io-syntax": [2],
 };
+
+// Emacs's scheme-mode rules (scheme.el), with the Racket forms Racket's own editors indent the same way.
+const SCHEME_BUILTIN: Record<string, Spec> = {
+  begin: 0,
+  case: 1,
+  "case-lambda": 0,
+  "call-with-input-file": 1,
+  "call-with-output-file": 1,
+  "call-with-port": 1,
+  "call-with-values": 1,
+  delay: 0,
+  "define-library": 1,
+  "define-record-type": 1,
+  "define-values": 1,
+  do: 2,
+  "dynamic-wind": 3,
+  "fluid-let": 1,
+  guard: 1,
+  lambda: 1,
+  "λ": 1,
+  let: "scheme-let-indent",
+  "let*": 1,
+  "let-values": 1,
+  "let*-values": 1,
+  "let-syntax": 1,
+  letrec: 1,
+  "letrec*": 1,
+  "letrec-syntax": 1,
+  library: 1,
+  match: 1,
+  "match-lambda": 0,
+  "match-let": "scheme-let-indent",
+  "match-let*": 1,
+  "named-lambda": 1,
+  parameterize: 1,
+  receive: 2,
+  "syntax-case": 2,
+  "syntax-rules": 1,
+  unless: 1,
+  when: 1,
+  "with-input-from-file": 1,
+  "with-output-to-file": 1,
+  "with-output-to-string": 0,
+  "with-syntax": 1,
+};
+
+const RACKET_BUILTIN: Record<string, Spec> = {
+  ...SCHEME_BUILTIN,
+  for: 1,
+  "for*": 1,
+  "for/list": 1,
+  "for*/list": 1,
+  "for/vector": 1,
+  "for/hash": 1,
+  "for/and": 1,
+  "for/or": 1,
+  "for/sum": 1,
+  "for/first": 1,
+  "for/last": 1,
+  "for/fold": 2,
+  "for*/fold": 2,
+  module: 2,
+  "module+": 1,
+  "module*": 2,
+  "syntax-parse": 1,
+  "with-handlers": 1,
+  "with-handlers*": 1,
+  "match-define": 1,
+  "match*": 1,
+  "struct": 1,
+  "define-syntax-rule": 1,
+};
+
+const BUILTINS: Record<SyntaxName, Record<string, Spec>> = { "common-lisp": BUILTIN, scheme: SCHEME_BUILTIN, racket: RACKET_BUILTIN };
 
 const MAX_BACKTRACKING = 6;
 const BODY_INDENT = 2;
@@ -339,9 +413,10 @@ function normalize(specs: IndentSpecs): Specs {
   return out;
 }
 
-function methodOf(specs: Specs, name: string): Spec | undefined {
+function methodOf(syntax: Syntax, specs: Specs, name: string): Spec | undefined {
+  const builtin = BUILTINS[syntax.name];
   for (let hops = 0; hops < 8; hops++) {
-    const m = specs.get(name) ?? BUILTIN[name];
+    const m = specs.get(name) ?? builtin[name];
     if (Array.isArray(m) && m[0] === "as" && typeof m[1] === "string") name = m[1];
     else return m ?? undefined;
   }
@@ -435,19 +510,24 @@ function commonLispIndent(cx: Ctx, normal: number): number | null {
     const head = level.sexps[0];
     let fn: string | null = null;
     let method: Spec | undefined;
+    const syntax = cx.src.parsed.syntax;
     if (head?.node?.kind === "atom" && SYMBOL.test(text[head.node.start])) {
-      fn = text.slice(head.node.start, head.node.to).toLowerCase();
-      method = methodOf(cx.specs, fn);
-      const qualified = method === undefined ? /:[^:]+/.exec(fn) : null;
+      fn = text.slice(head.node.start, head.node.to);
+      if (syntax.foldCase) fn = fn.toLowerCase();
+      method = methodOf(syntax, cx.specs, fn);
+      const qualified = method === undefined && syntax.name === "common-lisp" ? /:[^:]+/.exec(fn) : null;
       if (qualified) {
         fn = fn.slice(qualified.index + 1);
-        method = methodOf(cx.specs, fn);
+        method = methodOf(syntax, cx.specs, fn);
       }
     }
     let tentativeDefun = false;
     if (method === undefined && fn && path.length === 1) {
-      if (/^def/.test(fn) && !/^(default|definition|definer)/.test(fn)) tentativeDefun = true;
-      else if (/^(with|without|do)-/.test(fn)) method = ["&lambda", "&body"];
+      // Emacs's scheme-mode indents a def… form with one special argument, (define (f x) …) or (define x …).
+      if (syntax.name !== "common-lisp" && /^def/.test(fn)) method = 1;
+      else if (/^def/.test(fn) && !/^(default|definition|definer)/.test(fn)) tentativeDefun = true;
+      // SLIME's guess for CL macros. Emacs's scheme-mode does not make it.
+      else if (syntax.name === "common-lisp" && /^(with|without|do)-/.test(fn)) method = ["&lambda", "&body"];
     }
 
     let calculated = featureExpressionColumn(cx);
@@ -463,11 +543,7 @@ function commonLispIndent(cx: Ctx, normal: number): number | null {
         calculated = keywordArgumentColumn(cx) ?? calculated;
       }
     } else if (typeof method === "number") {
-      const n = path[0];
-      if (path.length > 1) calculated = normal;
-      else if (n <= method) calculated = cx.sexpCol + 4;
-      else if (n === method + 1) calculated = cx.sexpCol + BODY_INDENT;
-      else calculated = normal;
+      calculated = specialForm(cx, method, path, normal);
     } else {
       calculated = callMethod(cx, method, path, level, normal);
     }
@@ -522,6 +598,15 @@ function fallback(cx: Ctx): number | null {
   if (cx.first !== E[1].from) return cx.src.col(E[1].from);
   const afterHead = skipBlanks(text, E[0].to);
   return text[afterHead] === ";" ? cx.src.col(E[0].to) + 1 : null;
+}
+
+/** A form whose first `count` arguments are special: they indent 4, and its body indents 2. */
+function specialForm(cx: Ctx, count: number, path: number[], normal: number): number {
+  const n = path[0];
+  if (path.length > 1) return normal;
+  if (n <= count) return cx.sexpCol + 4;
+  if (n === count + 1) return cx.sexpCol + BODY_INDENT;
+  return normal;
 }
 
 function callMethod(cx: Ctx, method: Spec, path: number[], level: Level, normal: number): number | null {
@@ -682,6 +767,9 @@ function defmethodQualifiers(cx: Ctx, level: Level): number | null {
 const FUNCTIONS: Record<string, IndentFunction> = {
   "lisp-indent-tagbody": tagbody(TAG_BODY_INDENT),
 
+  // A named let, (let loop ((i 0)) …), has one more special argument than a plain let.
+  "scheme-let-indent": (cx, path, level, normal) => specialForm(cx, level.sexps[1]?.node?.kind === "atom" ? 2 : 1, path, normal),
+
   "lisp-indent-do": (cx, path, level, normal) =>
     path[0] >= 3
       ? tagbody(BODY_INDENT)(cx, path, level, normal)
@@ -698,7 +786,7 @@ const FUNCTIONS: Record<string, IndentFunction> = {
   "lisp-indent-defmethod": (cx, path, level, normal) => {
     const skip = defmethodQualifiers(cx, level);
     if (skip !== null) return indent259(cx, [...Array(skip).fill(4), "&lambda", "&body"], path, level, normal);
-    return callMethod(cx, methodOf(cx.specs, "defun") ?? DEFUN, path, level, normal);
+    return callMethod(cx, methodOf(cx.src.parsed.syntax, cx.specs, "defun") ?? DEFUN, path, level, normal);
   },
 
   "lisp-indent-function-lambda-hack": (cx, path, _level, normal) => {
@@ -880,7 +968,7 @@ const parsedDocs = new WeakMap<Text, Parsed>();
 
 function parsedDoc(syntax: Syntax, doc: Text): Parsed {
   let p = parsedDocs.get(doc);
-  if (!p) {
+  if (!p || p.syntax !== syntax) {
     p = new Parsed(syntax, doc.toString());
     parsedDocs.set(doc, p);
   }

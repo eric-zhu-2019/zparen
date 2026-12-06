@@ -6,12 +6,12 @@ import { highlightTree } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
 import { lisp } from "./lisp";
 import { buildDocument, buildTree, highlightLispHtml, lispHighlighter, looksLikeLisp, type Region, regionTree, sessionRegions } from "./lispSyntax";
-import { COMMON_LISP } from "../lisp/syntax";
+import { COMMON_LISP, RACKET, type Syntax } from "../lisp/syntax";
 
 /** Each colored token as [text, class], class shortened: "tok-def" → "def", "cm-paren-1" → "p1". */
-function tokens(text: string, regions?: Region[]): [string, string][] {
+function tokens(text: string, regions?: Region[], syntax: Syntax = COMMON_LISP): [string, string][] {
   const out: [string, string][] = [];
-  highlightTree(buildTree(COMMON_LISP, text, regions), lispHighlighter, (from, to, cls) => {
+  highlightTree(buildTree(syntax, text, regions), lispHighlighter, (from, to, cls) => {
     out.push([text.slice(from, to), cls.replace(/^tok-/, "").replace(/^cm-paren-/, "p")]);
   });
   return out;
@@ -219,5 +219,25 @@ describe("an editor's tree after edits", () => {
       state = state.update({ changes: change }).state;
       expect(shown(syntaxTree(state)), `after edit ${i}`).toEqual(shown(buildDocument(COMMON_LISP, state.doc.toString())));
     }
+  });
+});
+
+describe("Scheme and Racket highlighting", () => {
+  const racket = (text: string) => tokens(text, undefined, RACKET);
+
+  it("colors [ ] by depth, booleans and #:keywords as constants, and #; forms as comments", () => {
+    const t = "(let ([x #t] [y #false]) (f #:key x #;(g y) nil))";
+    const got = racket(t);
+    expect(got.filter(([s]) => s === "[" || s === "]").map(([, c]) => c)).toEqual(["p2", "p2", "p2", "p2"]);
+    expect(Object.fromEntries(got)).toMatchObject({ "#t": "atom", "#false": "atom", "#:key": "atom", "#;(g y)": "comment", nil: "symbol" });
+  });
+
+  it("colors Scheme special forms and definitions, and keeps case", () => {
+    const got = Object.fromEntries(racket("(define (Square x) (when x (let loop () x)))\n#lang racket"));
+    expect(got).toMatchObject({ define: "special", Square: "def", when: "special", let: "special", "#lang": "meta" });
+  });
+
+  it("colors a stray ] like a stray )", () => {
+    expect(racket("x ]").map(([, c]) => c)).toContain("p0");
   });
 });

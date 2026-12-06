@@ -102,7 +102,7 @@ export const slurpForward: StructuralCommand = (state) => {
   if (!next || (next.kind === "list" && !next.closed)) return null;
   return edit(state, [
     { from: list.to - 1, to: list.to },
-    { from: next.to, insert: ")" },
+    { from: next.to, insert: state.sliceDoc(list.to - 1, list.to) },
   ]);
 };
 
@@ -125,8 +125,9 @@ export const barfForward: StructuralCommand = (state) => {
   if (!code.length) return null;
   const keep = code[code.length - 2];
   const at = keep ? keep.to : bodyStart(text, list);
+  const close = text[list.to - 1];
   return edit(state, [
-    { from: at, insert: isSpace(text[at]) ? ")" : ") " },
+    { from: at, insert: isSpace(text[at]) ? close : `${close} ` },
     { from: list.to - 1, to: list.to },
   ]);
 };
@@ -227,7 +228,7 @@ export const splitList: StructuralCommand = (state) => {
     from = pos;
   }
   const gap = text.slice(from, to) || " ";
-  return edit(state, { from, to, insert: ")" + gap + text.slice(list.start, start) }, from + 1);
+  return edit(state, { from, to, insert: text[list.to - 1] + gap + text.slice(list.start, start) }, from + 1);
 };
 
 export const joinLists: StructuralCommand = (state) => {

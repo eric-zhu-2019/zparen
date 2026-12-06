@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bodyEnd, bodyStart, breakpointForm, definitionOf, enclosingList, formAt, forms, headName, parse, parseRange, pathAt, type Node } from "./tree";
-import { COMMON_LISP } from "./syntax";
+import { COMMON_LISP, RACKET, SCHEME } from "./syntax";
 
 const show = (text: string, nodes: Node[]): string[] => nodes.map((n) => text.slice(n.from, n.to));
 
@@ -140,5 +140,60 @@ describe("finding a definition in unloaded source", () => {
     expect(definitionOf(COMMON_LISP, text, "APP::GREET")).toBe(text.indexOf("(defun greet"));
     expect(definitionOf(COMMON_LISP, text, "with-x")).toBe(text.indexOf("(defmacro"));
     expect(definitionOf(COMMON_LISP, text, "missing")).toBeNull();
+  });
+});
+
+describe("parse with Scheme syntax", () => {
+  const kinds = (text: string, nodes: Node[]): string[] => nodes.map((n) => `${n.kind} ${text.slice(n.from, n.to)}`);
+
+  it("reads [ ] as a list, which closes with the bracket that matches", () => {
+    const t = "(let ([x 1] [y 2]) x)";
+    const [top] = parse(SCHEME, t);
+    const bindings = top.children[1];
+    expect(show(t, bindings.children)).toEqual(["[x 1]", "[y 2]"]);
+    expect(bindings.children.every((n) => n.kind === "list" && n.closed)).toBe(true);
+  });
+
+  it("keeps [ ] as name characters in Common Lisp, as before", () => {
+    expect(show("[x 1]", parse(COMMON_LISP, "[x 1]"))).toEqual(["[x", "1]"]);
+  });
+
+  it("reads #; and the datum after it as one comment, a list with all it holds", () => {
+    const t = "(f a #;(g (h b)) c #; d e)";
+    const [top] = parse(SCHEME, t);
+    expect(kinds(t, top.children)).toEqual(["atom f", "atom a", "blockComment #;(g (h b))", "atom c", "blockComment #; d", "atom e"]);
+    expect(forms(top.children).map((n) => t.slice(n.from, n.to))).toEqual(["f", "a", "c", "e"]);
+  });
+
+  it("comments out a quoted datum with its quote, and nothing past a close paren", () => {
+    const t = "(a #;'(b) c) (d #;) e";
+    const [a, d, e] = parse(SCHEME, t);
+    expect(kinds(t, a.children)).toEqual(["atom a", "blockComment #;'(b)", "atom c"]);
+    expect(kinds(t, d.children)).toEqual(["atom d"]);
+    expect(kinds(t, [e])).toEqual(["atom e"]);
+  });
+
+  it("reads #; as a name in Common Lisp, as before", () => {
+    expect(parse(COMMON_LISP, "#;(a)").map((n) => n.kind)).not.toContain("blockComment");
+  });
+
+  it("reads #' #` #, and #,@ as prefixes of the form after them", () => {
+    const t = "#'x #`(a #,b #,@c)";
+    const [x, q] = parse(RACKET, t);
+    expect(show(t, [x, q])).toEqual(["#'x", "#`(a #,b #,@c)"]);
+    expect(show(t, q.children)).toEqual(["a", "#,b", "#,@c"]);
+  });
+
+  it("reads #t, #f, #\\[, and #+ as atoms, with no feature expressions", () => {
+    const t = "(list #t #false #\\[ #+x y)";
+    expect(show(t, parse(SCHEME, t)[0].children)).toEqual(["list", "#t", "#false", "#\\[", "#+x", "y"]);
+  });
+
+  it("finds Scheme definitions, including (define (name args) ...)", () => {
+    const t = "(define (square x) (* x x))\n(define-record-type point (make-point x y) point?)\n(define pi 3.14)";
+    expect(definitionOf(SCHEME, t, "square")).toBe(0);
+    expect(definitionOf(SCHEME, t, "pi")).toBe(t.indexOf("(define pi"));
+    expect(definitionOf(SCHEME, t, "PI")).toBeNull();
+    expect(definitionOf(COMMON_LISP, "(defun square (x) x)", "CL-USER::SQUARE")).toBe(0);
   });
 });

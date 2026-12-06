@@ -1,7 +1,7 @@
 import type { AutodocArg } from "../protocol/AutodocArg";
 import type { Syntax } from "./syntax";
 
-const SYMBOL_CHAR = /[^\s()'"`,;|#]/;
+const SYMBOL_CHAR = /[^\s()[\]'"`,;|#]/;
 
 export function isSymbolChar(ch: string): boolean {
   return SYMBOL_CHAR.test(ch) || ch === "#";
@@ -10,7 +10,7 @@ export function isSymbolChar(ch: string): boolean {
 type Scan = { depth: number; inString: boolean; inComment: boolean; inBlock: number; inBar: boolean };
 
 function scan(
-  _syntax: Syntax,
+  syntax: Syntax,
   text: string,
   from: number,
   to: number,
@@ -58,6 +58,7 @@ function scan(
     if (ch === ";") s.inComment = true;
     else if (ch === '"') s.inString = true;
     else if (ch === "|") s.inBar = true;
+    else if (syntax.squareBrackets && (ch === "[" || ch === "]")) visit(ch === "[" ? "(" : ")", i, s);
     else visit(ch, i, s);
   }
   return s;
@@ -105,14 +106,15 @@ export function packageAt(text: string, pos: number): string | null {
   return found ? found.toUpperCase() : null;
 }
 
-export function symbolAt(_syntax: Syntax, text: string, pos: number): (Range & { name: string }) | null {
+export function symbolAt(syntax: Syntax, text: string, pos: number): (Range & { name: string }) | null {
   let from = pos;
   let to = pos;
   while (from > 0 && isSymbolChar(text[from - 1])) from--;
   while (to < text.length && isSymbolChar(text[to])) to++;
   if (from === to) return null;
   const name = text.slice(from, to).replace(/^#'/, "");
-  if (/^[0-9.+-]+$/.test(name)) return null;
+  // In Scheme, + - and ... name procedures and syntax. Only a number is not a name.
+  if (syntax.name === "common-lisp" ? /^[0-9.+-]+$/.test(name) : /^[+-]?\.?\d/.test(name)) return null;
   return { from, to, name };
 }
 

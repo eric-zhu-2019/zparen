@@ -837,6 +837,32 @@ test("file tree creates and renames files, guards unsaved work and follows the d
   await shots(page, "07-files");
 });
 
+test("a Racket file reads [ ] and #; as Racket does, and Parinfer closes a [ with ]", async ({ page }) => {
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("zen-racket");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".tab.active")).toHaveText(/main\.lisp/);
+  const root = join(parent, "zen-racket");
+  writeFileSync(join(root, "scratch.rkt"), "#lang racket\n(define (f x)\n  (cond [(> x 0) #t]\n        #;(gone x)\n        [else #f]))\n");
+  const tree = page.getByTestId("file-tree");
+  await expect(tree.locator(".tree-row.lisp", { hasText: "scratch.rkt" }), "a Racket file gets the Lisp icon").toBeVisible();
+  await tree.getByText("scratch.rkt").click();
+  await expect(page.locator(".tab.active")).toHaveText(/scratch\.rkt/);
+  const editor = page.locator(".editor-host .cm-content");
+  await expect(editor.locator("[class*='cm-paren-']", { hasText: "[" }).first(), "[ colors as a paren").toBeVisible();
+  await expect(editor.locator(".tok-comment", { hasText: "#;(gone x)" }), "#; comments out the whole form").toBeVisible();
+
+  await page.locator(".cm-line", { hasText: "[else #f]))" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go(let ([y 1");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-line", { hasText: "(let ([y 1" }), "Parinfer closes the [ with ]").toHaveText("(let ([y 1]))");
+  await shots(page, "racket-syntax");
+});
+
 test("search, replace, outline, back and forward, and the problems panel", async ({ page }) => {
   const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
   await fresh(page);

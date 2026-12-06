@@ -1,6 +1,6 @@
 // The languages ZParen edits, and how a file or a code fence names one.
 
-import { COMMON_LISP, type Syntax } from "./lisp/syntax";
+import { COMMON_LISP, RACKET, SCHEME, type Syntax } from "./lisp/syntax";
 
 export type LanguageId = "common-lisp" | "coalton" | "chez" | "racket";
 
@@ -17,8 +17,8 @@ export type Language = {
 export const LANGUAGES: Record<LanguageId, Language> = {
   "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"], syntax: COMMON_LISP },
   coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"], syntax: COMMON_LISP },
-  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: COMMON_LISP },
-  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: COMMON_LISP },
+  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: SCHEME },
+  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: RACKET },
 };
 
 const byExtension = new Map(Object.values(LANGUAGES).flatMap((l) => l.extensions.map((e) => [e, l] as const)));

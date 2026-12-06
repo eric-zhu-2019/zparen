@@ -38,6 +38,8 @@ import {
   type FormObject,
   type StructuralCommand,
 } from "./structural";
+import { editorSyntax } from "./syntax";
+import { SCHEME } from "../lisp/syntax";
 
 /** "|" marks the cursor; "<sel>" and "</sel>" mark a selection. */
 function load(fixture: string, extensions: Extension[] = []): EditorState {
@@ -475,5 +477,22 @@ describe("bindings", () => {
     expect(keyLabel("Ctrl-Shift-Cmd-ArrowRight")).toBe("⌃⇧⌘→");
     expect(keyLabel("Alt-Shift-s")).toBe("⌥⇧S");
     expect(keyLabel("Ctrl-)")).toBe("⌃)");
+  });
+});
+
+describe("structural editing in Scheme", () => {
+  const scheme = (command: StructuralCommand, fixture: string) => {
+    const next = apply(command, load(fixture, [editorSyntax.of(SCHEME)]));
+    return next ? show(next) : null;
+  };
+
+  it("slurps, barfs, and splits a [ ] list with ]", () => {
+    expect(scheme(slurpForward, "(cond [a| b] c)")).toBe("(cond [a| b c])");
+    expect(scheme(barfForward, "(cond [a| b c])")).toBe("(cond [a| b] c)");
+    expect(scheme(splitList, "[a| b]")).toBe("[a]| [b]");
+  });
+
+  it("slurps past a #; comment to the next datum", () => {
+    expect(scheme(slurpForward, "(a|) #;(b) c")).toBe("(a| #;(b) c)");
   });
 });

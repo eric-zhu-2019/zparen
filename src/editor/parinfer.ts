@@ -8,6 +8,7 @@ import {
   Transaction,
   TransactionSpec,
 } from "@codemirror/state";
+import { syntaxOf } from "./syntax";
 import { run_parinfer, text_width } from "./parinfer/pkg/parinfer_wasm.js";
 import { fromRegion, type Region, regionOf, toRegion } from "./region";
 
@@ -167,6 +168,8 @@ function request(mode: ParinferMode, tr: Transaction, region: Region, prev: Regi
       changes,
       lispVlineSymbols: true,
       lispBlockComments: true,
+      // Without it, Parinfer reads the ; of #; as a line comment and skips the datum's parens.
+      schemeSexpComments: syntaxOf(tr.state).datumComments,
     },
   };
 }
