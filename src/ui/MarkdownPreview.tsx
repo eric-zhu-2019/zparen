@@ -16,8 +16,10 @@ const markdown = new Marked({
   gfm: true,
   renderer: {
     html: ({ text }) => escape(text),
-    code: ({ text, lang }) =>
-      fenceLanguage(lang ?? "") ? `<pre><code class="language-lisp">${highlightLispHtml(text)}</code></pre>` : false,
+    code: ({ text, lang }) => {
+      const language = fenceLanguage(lang ?? "");
+      return language ? `<pre><code class="language-lisp">${highlightLispHtml(language.syntax, text)}</code></pre>` : false;
+    },
     image: ({ href, text }) =>
       /^https?:\/\//.test(href) ? `<img src="${escape(href)}" alt="${escape(text)}">` : `<span class="md-image">${escape(text || href)}</span>`,
   },

@@ -23,6 +23,8 @@ import type { SystemInfo } from "./protocol/SystemInfo";
 import { addDependency as addDep, removeDependency as removeDep } from "./lisp/asd";
 import { definitionOf, definitions } from "./lisp/tree";
 import { packageAt, topLevelForms } from "./lisp/forms";
+import { COMMON_LISP, type Syntax } from "./lisp/syntax";
+import { syntaxOf } from "./editor/syntax";
 import { defineStub, explainRequest, parseSummary, type Summary, type SummaryFrame } from "./ui/debuggerSummary";
 import { putInRepl } from "./ui/replBuffer";
 import {
@@ -899,7 +901,7 @@ const compiledForms = new Map<string, Set<string>>();
 /** Per file, the whole text its changed forms were last compiled from. */
 const lastCompiled = new Map<string, string>();
 
-const formTexts = (text: string) => topLevelForms(text).map((f) => text.slice(f.from, f.to));
+const formTexts = (text: string) => topLevelForms(COMMON_LISP, text).map((f) => text.slice(f.from, f.to));
 
 /** Records that Lisp now has the forms of `text`, as after compiling the whole file. */
 export function compiledAll(path: string, text: string) {
@@ -924,7 +926,7 @@ const isLispSource = (path: string) => /\.(lisp|ct|coal)$/.test(path);
 async function compileChangedForms(path: string, text: string, source = "") {
   if (!isLispSource(path) || get().status.session.state !== "ready") return;
   const baseline = compiledForms.get(path) ?? new Set<string>();
-  const changed = topLevelForms(text)
+  const changed = topLevelForms(COMMON_LISP, text)
     .map((f) => ({ ...f, text: text.slice(f.from, f.to) }))
     .filter((f) => !baseline.has(f.text) && !/^\(\s*(cl:|common-lisp:)?in-package\s/i.test(f.text));
   if (changed.length === 0) return;
@@ -958,7 +960,7 @@ async function compileChangedForms(path: string, text: string, source = "") {
 
 /** A form's name for a message: what it defines, or how it starts. */
 function definitionOfForm(text: string) {
-  const d = definitions(text)[0];
+  const d = definitions(COMMON_LISP, text)[0];
   return d ? d.name.toLowerCase() : `${text.replace(/\s+/g, " ").slice(0, 24)}…`;
 }
 
@@ -1099,14 +1101,14 @@ export async function showDefinition(name: string, pkg: string) {
   if (!(await findDefinition(name, pkg))) appendTranscript({ kind: "notice", tone: "info", text: `No definition of ${name} found` });
 }
 
-export async function findDefinition(name: string, pkg: string, from?: { path: string; text: string }) {
+export async function findDefinition(name: string, pkg: string, from?: { path: string; text: string; syntax: Syntax }) {
   const r = await lisp({ op: "findDefinitions", name, package: pkg }).catch(() => null);
   if (r?.kind === "definitions" && r.items.length) {
     const best = [...r.items].sort((a, b) => definitionRank(a.label) - definitionRank(b.label));
     for (const d of best) if (await goToLocation(d.location)) return true;
   }
   if (from) {
-    const offset = definitionOf(from.text, name);
+    const offset = definitionOf(from.syntax, from.text, name);
     if (offset !== null && (await navigate(from.path, offset))) return true;
   }
   const symbol = name.replace(/^.*?::?(?=[^:])/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1208,7 +1210,7 @@ export async function defineFunction(name: string, frame: SummaryFrame | null) {
     if (v && viewPath.get(v) === frame.file) {
       const doc = v.state.doc;
       const at = frame.line ? doc.line(Math.min(frame.line, doc.lines)).from : doc.length;
-      const form = topLevelForms(doc.toString()).find((r) => r.from <= at && at <= r.to);
+      const form = topLevelForms(syntaxOf(v.state), doc.toString()).find((r) => r.from <= at && at <= r.to);
       const end = form ? form.to : doc.length;
       const start = end + 2;
       v.dispatch({ changes: { from: end, insert: `\n\n${stub.text}` }, selection: { anchor: start + stub.from, head: start + stub.to }, scrollIntoView: true });

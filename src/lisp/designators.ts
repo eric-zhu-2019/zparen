@@ -3,6 +3,7 @@
 // (`zparen::designator-at`), from the form around it.
 
 import { formAtOrBefore, isSymbolChar } from "./forms";
+import type { Syntax } from "./syntax";
 
 export type DesignatorToken = {
   /** Where the name typed so far starts, after any `#:`, `:` or `"`. */
@@ -13,13 +14,13 @@ export type DesignatorToken = {
   form: string;
 };
 
-export function designatorToken(text: string, pos: number): DesignatorToken | null {
+export function designatorToken(syntax: Syntax, text: string, pos: number): DesignatorToken | null {
   let start = pos;
   while (start > 0 && isSymbolChar(text[start - 1]) && text[start - 1] !== '"') start--;
   const inString = text[start - 1] === '"';
   const marker = inString ? "" : (/^#?:/.exec(text.slice(start, pos))?.[0] ?? "");
   if (!marker && !inString) return null;
   const from = start + marker.length;
-  const top = formAtOrBefore(text, pos);
+  const top = formAtOrBefore(syntax, text, pos);
   return { from, prefix: text.slice(from, pos).toLowerCase(), form: text.slice(top && top.from <= pos ? top.from : 0, pos) };
 }

@@ -3,6 +3,7 @@
 
 import type { MacroSpot } from "../protocol/MacroSpot";
 import { listEnd } from "../lisp/forms";
+import { COMMON_LISP } from "../lisp/syntax";
 
 export type Expansion = { text: string; macros: MacroSpot[] };
 
@@ -15,7 +16,7 @@ export type Expand = (form: string) => Promise<Expansion | string>;
  * column; the macro forms inside the replaced form go and the expansion's come in.
  */
 export function stepIn(outer: Expansion, start: number, inner: Expansion): Expansion {
-  const end = listEnd(outer.text, start) ?? start;
+  const end = listEnd(COMMON_LISP, outer.text, start) ?? start;
   const column = start - (outer.text.lastIndexOf("\n", start - 1) + 1);
   const pad = " ".repeat(column);
   const text = inner.text.replace(/\n/g, `\n${pad}`);
@@ -70,7 +71,7 @@ export function macrostepView(first: Expansion, expand: Expand): HTMLElement {
       op.title = `Expand ${m.name}`;
       op.textContent = current.text.slice(from, to);
       op.onclick = async () => {
-        const end = listEnd(current.text, m.start);
+        const end = listEnd(COMMON_LISP, current.text, m.start);
         if (end === undefined) return;
         const r = await expand(current.text.slice(m.start, end));
         if (typeof r === "string") {

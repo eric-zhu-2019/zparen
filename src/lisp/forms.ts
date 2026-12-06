@@ -1,4 +1,5 @@
 import type { AutodocArg } from "../protocol/AutodocArg";
+import type { Syntax } from "./syntax";
 
 const SYMBOL_CHAR = /[^\s()'"`,;|#]/;
 
@@ -9,6 +10,7 @@ export function isSymbolChar(ch: string): boolean {
 type Scan = { depth: number; inString: boolean; inComment: boolean; inBlock: number; inBar: boolean };
 
 function scan(
+  _syntax: Syntax,
   text: string,
   from: number,
   to: number,
@@ -63,10 +65,10 @@ function scan(
 
 export type Range = { from: number; to: number };
 
-export function topLevelForms(text: string): Range[] {
+export function topLevelForms(syntax: Syntax, text: string): Range[] {
   const forms: Range[] = [];
   let start = -1;
-  scan(text, 0, text.length, (ch, i, s) => {
+  scan(syntax, text, 0, text.length, (ch, i, s) => {
     if (ch === "(") {
       if (s.depth === 0) {
         start = i;
@@ -84,8 +86,8 @@ export function topLevelForms(text: string): Range[] {
   return forms;
 }
 
-export function formAtOrBefore(text: string, pos: number): Range | null {
-  const forms = topLevelForms(text);
+export function formAtOrBefore(syntax: Syntax, text: string, pos: number): Range | null {
+  const forms = topLevelForms(syntax, text);
   let best: Range | null = null;
   for (const f of forms) {
     if (f.from <= pos && pos <= f.to) return f;
@@ -103,7 +105,7 @@ export function packageAt(text: string, pos: number): string | null {
   return found ? found.toUpperCase() : null;
 }
 
-export function symbolAt(text: string, pos: number): (Range & { name: string }) | null {
+export function symbolAt(_syntax: Syntax, text: string, pos: number): (Range & { name: string }) | null {
   let from = pos;
   let to = pos;
   while (from > 0 && isSymbolChar(text[from - 1])) from--;
@@ -114,9 +116,9 @@ export function symbolAt(text: string, pos: number): (Range & { name: string }) 
   return { from, to, name };
 }
 
-export function enclosingLists(text: string, pos: number, from = 0): number[] {
+export function enclosingLists(syntax: Syntax, text: string, pos: number, from = 0): number[] {
   const stack: number[] = [];
-  scan(text, from, pos, (ch, i) => {
+  scan(syntax, text, from, pos, (ch, i) => {
     if (ch === "(") stack.push(i);
     else if (ch === ")") stack.pop();
   });
@@ -129,10 +131,10 @@ const CURSOR: AutodocArg = { cursor: true };
  * The call around `pos` in the shape `swank:autodoc` expects. Only the
  * innermost two levels are kept, enough for destructuring argument help.
  */
-export function autodocForm(text: string, pos: number): AutodocArg[] | null {
-  const top = formAtOrBefore(text, pos);
+export function autodocForm(syntax: Syntax, text: string, pos: number): AutodocArg[] | null {
+  const top = formAtOrBefore(syntax, text, pos);
   const start = top && top.from <= pos ? top.from : 0;
-  const lists = enclosingLists(text, pos, start);
+  const lists = enclosingLists(syntax, text, pos, start);
   if (lists.length === 0) return null;
   const outer = lists[Math.max(0, lists.length - 2)];
   const root: AutodocArg[] = [];
@@ -143,7 +145,7 @@ export function autodocForm(text: string, pos: number): AutodocArg[] | null {
     if (token && current) current.push(token);
     token = "";
   };
-  scan(text, outer, pos, (ch) => {
+  scan(syntax, text, outer, pos, (ch) => {
     if (ch === "(") {
       flush();
       const list: AutodocArg[] = [];
@@ -171,9 +173,9 @@ export function autodocForm(text: string, pos: number): AutodocArg[] | null {
   return Array.isArray(first) && typeof first[0] === "string" ? first : null;
 }
 
-export function isComplete(text: string): boolean {
+export function isComplete(syntax: Syntax, text: string): boolean {
   let sawForm = false;
-  const end = scan(text, 0, text.length, (ch, _i, s) => {
+  const end = scan(syntax, text, 0, text.length, (ch, _i, s) => {
     if (ch === "(") s.depth++;
     else if (ch === ")") s.depth--;
     else if (!/\s/.test(ch)) sawForm = true;
@@ -182,9 +184,9 @@ export function isComplete(text: string): boolean {
   return sawForm && end.depth <= 0 && !end.inString && !end.inBar && end.inBlock === 0;
 }
 
-export function listEnd(text: string, start: number): number | undefined {
+export function listEnd(syntax: Syntax, text: string, start: number): number | undefined {
   let end: number | undefined;
-  scan(text, start, text.length, (ch, i, s) => {
+  scan(syntax, text, start, text.length, (ch, i, s) => {
     if (end !== undefined) return;
     if (ch === "(") s.depth++;
     else if (ch === ")" && --s.depth === 0) end = i + 1;

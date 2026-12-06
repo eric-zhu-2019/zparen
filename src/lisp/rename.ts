@@ -2,6 +2,7 @@
 // resolves to it, read from text as gd does, so it works on code not yet loaded.
 
 import { bindersIn, bindingOf, symbolName } from "./scope";
+import type { Syntax } from "./syntax";
 import { type Node, parse, pathAt } from "./tree";
 
 export type Edit = { from: number; to: number; insert: string };
@@ -37,8 +38,8 @@ function codeAtoms(text: string, nodes: Node[], outer: Quoting, out: Node[]): No
 const CODE: Quoting = { depth: 0, data: false };
 
 /** The local symbol at `pos` and its uses, or the reason it cannot be renamed. */
-export function localRename(text: string, pos: number): LocalRename {
-  const nodes = parse(text);
+export function localRename(syntax: Syntax, text: string, pos: number): LocalRename {
+  const nodes = parse(syntax, text);
   const path = pathAt(nodes, pos);
   const at = path[path.length - 1];
   const symbol = symbolName(text, at);
@@ -73,11 +74,12 @@ export function badName(name: string): string | null {
 
 /** The edits that rename the local symbol at `pos` to `newName`, or why they cannot be made. */
 export function renameLocal(
+  syntax: Syntax,
   text: string,
   pos: number,
   newName: string,
 ): { ok: true; edits: Edit[]; owner: { from: number; to: number } } | { ok: false; reason: string } {
-  const target = localRename(text, pos);
+  const target = localRename(syntax, text, pos);
   if (!target.ok) return target;
   const bad = badName(newName);
   if (bad) return { ok: false, reason: bad };

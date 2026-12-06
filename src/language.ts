@@ -1,5 +1,7 @@
 // The languages ZParen edits, and how a file or a code fence names one.
 
+import { COMMON_LISP, type Syntax } from "./lisp/syntax";
+
 export type LanguageId = "common-lisp" | "coalton" | "chez" | "racket";
 
 export type Language = {
@@ -9,13 +11,14 @@ export type Language = {
   extensions: readonly string[];
   /** Names a Markdown code fence gives the language, lower case. */
   fences: readonly string[];
+  syntax: Syntax;
 };
 
 export const LANGUAGES: Record<LanguageId, Language> = {
-  "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"] },
-  coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"] },
-  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"] },
-  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"] },
+  "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"], syntax: COMMON_LISP },
+  coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"], syntax: COMMON_LISP },
+  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: COMMON_LISP },
+  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: COMMON_LISP },
 };
 
 const byExtension = new Map(Object.values(LANGUAGES).flatMap((l) => l.extensions.map((e) => [e, l] as const)));
@@ -26,6 +29,11 @@ export function languageOf(path: string): Language | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? (byExtension.get(name.slice(dot + 1).toLowerCase()) ?? null) : null;
+}
+
+/** The language to edit the file at PATH as: its own, or Common Lisp when ZParen does not know it. */
+export function languageFor(path: string): Language {
+  return languageOf(path) ?? LANGUAGES["common-lisp"];
 }
 
 /** The language a Markdown code fence names, or null. */

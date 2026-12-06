@@ -6,6 +6,8 @@ import { type IndentContext, indentService } from "@codemirror/language";
 import { regionOf, toRegion } from "./region";
 import { type EditorState, type Extension, Facet, type StateCommand, type Text, type TransactionSpec } from "@codemirror/state";
 import { forms, parse, parseRange, type Node } from "../lisp/tree";
+import type { Syntax } from "../lisp/syntax";
+import { syntaxOf } from "./syntax";
 
 /** Indentation specs from Swank: lowercase symbol name to a SLIME spec as JSON. */
 export type IndentSpecs = Record<string, unknown>;
@@ -140,8 +142,8 @@ class Parsed {
   readonly lineStarts: number[] = [0];
   private sexpCache = new Map<Node[], Sexp[]>();
 
-  constructor(readonly text: string) {
-    this.roots = parse(text);
+  constructor(readonly syntax: Syntax, readonly text: string) {
+    this.roots = parse(syntax, text);
     for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) this.lineStarts.push(i + 1);
   }
 
@@ -149,7 +151,7 @@ class Parsed {
   sexps(children: Node[]): Sexp[] {
     let out = this.sexpCache.get(children);
     if (!out) {
-      out = splitSexps(this.text, children);
+      out = splitSexps(this.syntax, this.text, children);
       this.sexpCache.set(children, out);
     }
     return out;
@@ -221,7 +223,7 @@ function openParen(text: string, list: Node): number {
 
 // Emacs reads #+(or a b) as the symbol + after a # prefix, then a list, so
 // the list is a sexp of its own and lines inside it indent as a list.
-function splitSexps(text: string, children: Node[]): Sexp[] {
+function splitSexps(syntax: Syntax, text: string, children: Node[]): Sexp[] {
   const out: Sexp[] = [];
   for (const child of forms(children)) {
     let prefix = -1;
@@ -232,7 +234,7 @@ function splitSexps(text: string, children: Node[]): Sexp[] {
       if (/\s/.test(ch)) (i++, (prefix = -1));
       else if (ch === ";") (i = text.indexOf("\n", i) < 0 ? child.start : text.indexOf("\n", i)), (prefix = -1);
       else if (ch === "#" && (text[i + 1] === "+" || text[i + 1] === "-")) {
-        const list = text[i + 2] === "(" ? parseRange(text, i + 2, child.start)[0] : undefined;
+        const list = text[i + 2] === "(" ? parseRange(syntax, text, i + 2, child.start)[0] : undefined;
         if (list?.kind === "list") {
           out.push({ from: i, to: i + 2, node: null, feature: true });
           out.push({ from: list.from, to: list.to, node: list, feature: false });
@@ -870,16 +872,16 @@ function ifStarIndent(cx: Ctx, level: Level): number {
 /** The column SLIME would indent the line starting at `lineStart` to. Lines
  * that start inside a string or block comment, and ;;; comment lines, keep
  * their current indentation. */
-export function indentColumn(text: string, lineStart: number, specs: IndentSpecs): number {
-  return lineIndent(new Source(new Parsed(text)), normalize(specs), lineStart) ?? skipBlanks(text, lineStart) - lineStart;
+export function indentColumn(syntax: Syntax, text: string, lineStart: number, specs: IndentSpecs): number {
+  return lineIndent(new Source(new Parsed(syntax, text)), normalize(specs), lineStart) ?? skipBlanks(text, lineStart) - lineStart;
 }
 
 const parsedDocs = new WeakMap<Text, Parsed>();
 
-function parsedDoc(doc: Text): Parsed {
+function parsedDoc(syntax: Syntax, doc: Text): Parsed {
   let p = parsedDocs.get(doc);
   if (!p) {
-    p = new Parsed(doc.toString());
+    p = new Parsed(syntax, doc.toString());
     parsedDocs.set(doc, p);
   }
   return p;
@@ -895,16 +897,16 @@ function serviceIndent(cx: IndentContext, pos: number, specs: Specs): number | n
     if (at === null || (brk !== pos && doc.lineAt(pos).from < region.from)) return null;
     const text = region.text.toString();
     if (brk !== null && brk === pos) {
-      return lineIndent(new Source(new Parsed(`${text.slice(0, at)}\n${text.slice(at)}`)), specs, at + 1);
+      return lineIndent(new Source(new Parsed(syntaxOf(cx.state), `${text.slice(0, at)}\n${text.slice(at)}`)), specs, at + 1);
     }
-    return lineIndent(new Source(new Parsed(text)), specs, at);
+    return lineIndent(new Source(new Parsed(syntaxOf(cx.state), text)), specs, at);
   }
   if (brk !== null && brk === pos) {
     const whole = doc.toString();
     const rest = whole.slice(brk);
     const double = cx.lineAt(pos, 1).text === "" && /^[^\n]*\S/.test(rest);
     const text = whole.slice(0, brk) + (double ? "\n\n" : "\n") + rest;
-    return lineIndent(new Source(new Parsed(text)), specs, brk + 1);
+    return lineIndent(new Source(new Parsed(syntaxOf(cx.state), text)), specs, brk + 1);
   }
   const reindented = (line: number) => {
     const l = doc.line(line + 1);
@@ -912,7 +914,7 @@ function serviceIndent(cx: IndentContext, pos: number, specs: Specs): number | n
     const was = cx.countColumn(l.text, l.text.search(/\S|$/));
     return now === was ? null : now;
   };
-  return lineIndent(new Source(parsedDoc(doc), reindented), specs, doc.lineAt(pos).from);
+  return lineIndent(new Source(parsedDoc(syntaxOf(cx.state), doc), reindented), specs, doc.lineAt(pos).from);
 }
 
 const specSource = Facet.define<() => IndentSpecs, () => IndentSpecs>({
@@ -930,7 +932,7 @@ export function lispIndentation(specs: () => IndentSpecs): Extension {
 /** Reindent every line touching `from`..`to`, as one "indent" edit. */
 export function reindentRange(state: EditorState, from: number, to: number): TransactionSpec {
   const given = new Map<number, number>();
-  const src = new Source(parsedDoc(state.doc), (line) => given.get(line) ?? null);
+  const src = new Source(parsedDoc(syntaxOf(state), state.doc), (line) => given.get(line) ?? null);
   const normalizedSpecs = specsOf(state);
   const changes: { from: number; to: number; insert: string }[] = [];
   const last = state.doc.lineAt(to).number;
@@ -952,7 +954,7 @@ export function reindentRange(state: EditorState, from: number, to: number): Tra
 /** Reindent the top-level form at the cursor. */
 export const reindentForm: StateCommand = ({ state, dispatch }) => {
   const pos = state.selection.main.head;
-  const form = forms(parsedDoc(state.doc).roots).find((n) => n.from <= pos && pos <= n.to);
+  const form = forms(parsedDoc(syntaxOf(state), state.doc).roots).find((n) => n.from <= pos && pos <= n.to);
   if (!form) return false;
   const spec = reindentRange(state, form.from, form.to);
   if ((spec.changes as unknown[]).length) dispatch(state.update(spec));

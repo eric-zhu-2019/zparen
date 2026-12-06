@@ -5,6 +5,7 @@
 import * as actions from "../actions";
 import { applyEdits, candidates } from "../lisp/globalRename";
 import { badName } from "../lisp/rename";
+import { languageFor } from "../language";
 import type { Op } from "../protocol/Op";
 import { get, set, type RenamePlan, type RenameSpot } from "../store";
 
@@ -43,7 +44,7 @@ export async function planGlobalRename(token: string, pkg: string, newName: stri
   const found = await actions.request({ type: "search", query: { pattern: name, regex: false, caseSensitive: false, wholeWord: false } });
   if (found.type !== "search") return "The project search failed.";
   const texts = await Promise.all(found.files.map(async (f) => ({ path: f.path, text: await actions.readText(f.path) })));
-  const perFile = texts.flatMap(({ path, text }) => (text === null ? [] : [{ path, text, cands: candidates(text, path, name) }]));
+  const perFile = texts.flatMap(({ path, text }) => (text === null ? [] : [{ path, text, cands: candidates(languageFor(path).syntax, text, path, name) }]));
   const lines = perFile.flatMap((f) => f.cands.map((c) => `${c.pkg}\t${c.designator ? 1 : 0}\t${c.token}`));
   const verdicts = lines.length ? await lispText({ op: "renameMatches", home, name, tokens: lines.join("\n") }) : "";
 

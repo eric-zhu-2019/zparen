@@ -7,6 +7,7 @@ import { Annotation, EditorSelection, EditorState, type Extension, Facet, Prec, 
 import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
 import { getCM, Vim } from "@replit/codemirror-vim";
 import { isComplete } from "../lisp/forms";
+import { COMMON_LISP } from "../lisp/syntax";
 import { lispRegions } from "../editor/lisp";
 import { type Region, regionTree } from "../editor/lispSyntax";
 import type { TranscriptItem } from "../store";
@@ -50,7 +51,7 @@ function addRegions(regions: Region[], pieces: Piece[], state: EditorState): Reg
     const last = out[out.length - 1];
     const from = last && last.mode === "data" && p.mode === "data" && last.to === p.from ? last.from : p.from;
     if (from !== p.from) out.pop();
-    out.push({ from, to: p.to, mode: p.mode, tree: regionTree(state.doc.sliceString(from, p.to), p.mode) });
+    out.push({ from, to: p.to, mode: p.mode, tree: regionTree(COMMON_LISP, state.doc.sliceString(from, p.to), p.mode) });
   }
   return out;
 }
@@ -446,7 +447,7 @@ export function runInput(v: EditorView): boolean {
   if (!handlers) return false;
   const shown = inputText(v.state);
   const code = handlers.reading() ? shown : inputCode(v.state);
-  if (!handlers.reading() && !isComplete(code)) return true;
+  if (!handlers.reading() && !isComplete(COMMON_LISP, code)) return true;
   setInput(v, "");
   handlers.submit(code, shown);
   return true;

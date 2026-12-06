@@ -7,6 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import * as actions from "../actions";
 import { askAbout, askNow, copy, cut, EXPLAIN_REPL, type Menu } from "../editor/contextMenu";
 import { symbolAt } from "../lisp/forms";
+import { COMMON_LISP } from "../lisp/syntax";
 import { get } from "../store";
 import { copyDown, insertResult, layout } from "./replBuffer";
 
@@ -69,7 +70,7 @@ export function replMenu(view: EditorView, h: ReplMenuHandlers): Menu {
     } else if (target.kind === "selection") items.push({ id: "inspect", label: "Inspect Value", run: () => void actions.inspectForm(text, h.package) });
   }
   // A symbol in Lisp: an input, a result, or the input being typed. Not in output or a prompt.
-  const symbol = target && target.kind !== "selection" ? symbolAt(state.doc.toString(), state.selection.main.head) : null;
+  const symbol = target && target.kind !== "selection" ? symbolAt(COMMON_LISP, state.doc.toString(), state.selection.main.head) : null;
   if (symbol && symbol.from >= target!.from && symbol.to <= target!.to) {
     const name = symbol.name;
     const short = name.toLowerCase().replace(/^.*:/, "");

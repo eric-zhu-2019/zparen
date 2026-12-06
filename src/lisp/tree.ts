@@ -16,13 +16,15 @@ export type Node = {
   closed: boolean;
 };
 
+import type { Syntax } from "./syntax";
+
 const DELIMITER = /[\s()";]/;
 
 function node(kind: NodeKind, from: number, start: number, to: number): Node {
   return { kind, from, start, to, children: [], closed: true };
 }
 
-export function parse(text: string): Node[] {
+export function parse(_syntax: Syntax, text: string): Node[] {
   const root: Node[] = [];
   const stack: Node[] = [];
   const out = () => (stack.length ? stack[stack.length - 1].children : root);
@@ -135,7 +137,7 @@ export function parse(text: string): Node[] {
 }
 
 /** Parse `text` between `from` and `to`, with ranges in `text`'s coordinates. */
-export function parseRange(text: string, from: number, to: number): Node[] {
+export function parseRange(syntax: Syntax, text: string, from: number, to: number): Node[] {
   const shift = (nodes: Node[]): Node[] => {
     for (const n of nodes) {
       n.from += from;
@@ -145,7 +147,7 @@ export function parseRange(text: string, from: number, to: number): Node[] {
     }
     return nodes;
   };
-  return shift(parse(text.slice(from, to)));
+  return shift(parse(syntax, text.slice(from, to)));
 }
 
 /** Nodes that are code, leaving out comments. */
@@ -189,8 +191,8 @@ export function headName(text: string, list: Node): string | null {
 export type Definition = { kind: string; name: string; offset: number };
 
 /** Top-level definitions, such as (defun name ...) or (define-condition name ...). */
-export function definitions(text: string): Definition[] {
-  return forms(parse(text)).flatMap((n) => {
+export function definitions(syntax: Syntax, text: string): Definition[] {
+  return forms(parse(syntax, text)).flatMap((n) => {
     if (n.kind !== "list") return [];
     const [head, name] = forms(n.children);
     const kind = head?.kind === "atom" ? text.slice(head.start, head.to).toLowerCase() : "";
@@ -207,9 +209,9 @@ const bare = (symbol: string) => symbol.replace(/^.*?::?(?=[^:])/, "").toUpperCa
  * Where `text` defines `symbol` at top level, when it does. This finds code
  * that is written but not loaded yet, which Lisp itself knows nothing of.
  */
-export function definitionOf(text: string, symbol: string): number | null {
+export function definitionOf(syntax: Syntax, text: string, symbol: string): number | null {
   const want = bare(symbol);
-  return definitions(text).find((d) => bare(d.name) === want)?.offset ?? null;
+  return definitions(syntax, text).find((d) => bare(d.name) === want)?.offset ?? null;
 }
 
 /** Where a list's contents begin, after "(" or "#(". */
@@ -226,8 +228,8 @@ export function bodyEnd(list: Node): number {
  * The form that ends at or before `pos` in the innermost list holding `pos`,
  * the way Emacs's C-x C-e picks the expression before point.
  */
-export function formBefore(text: string, pos: number): Node | null {
-  const nodes = parse(text);
+export function formBefore(syntax: Syntax, text: string, pos: number): Node | null {
+  const nodes = parse(syntax, text);
   const path = pathAt(nodes, pos).filter((n) => n.kind === "list" && n.start < pos && (pos < n.to || !n.closed));
   const level = path.length ? path[path.length - 1].children : nodes;
   let best: Node | null = null;
@@ -240,7 +242,7 @@ export function formBefore(text: string, pos: number): Node | null {
  * on that line inside a top-level form. A top-level form itself is not one, so
  * a click on a `(defun` line picks the first call in its body there, if any.
  */
-export function breakpointForm(text: string, from: number, to: number): { from: number; to: number } | null {
+export function breakpointForm(syntax: Syntax, text: string, from: number, to: number): { from: number; to: number } | null {
   const visit = (nodes: Node[], depth: number): Node | null => {
     for (const n of forms(nodes)) {
       if (n.kind !== "list" || n.to < from || n.start > to) continue;
@@ -250,6 +252,6 @@ export function breakpointForm(text: string, from: number, to: number): { from: 
     }
     return null;
   };
-  const hit = visit(parse(text), 0);
+  const hit = visit(parse(syntax, text), 0);
   return hit && { from: hit.start, to: hit.to };
 }

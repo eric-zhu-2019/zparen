@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as actions from "../actions";
 import { updateSettings, useSettings } from "../settings";
 import { definitions } from "../lisp/tree";
+import { languageFor } from "../language";
 import { get, set, useStore } from "../store";
 import { openProjectFlow } from "./Chrome";
 import { openTour } from "../tour";
@@ -173,7 +174,7 @@ export function Palette({ openNew }: { openNew: () => void }) {
       mode === "files"
         ? files.map((f) => ({ id: f, label: root ? f.slice(root.length + 1) : f, run: () => actions.navigate(f) }))
         : mode === "symbols" && tab
-          ? definitions(tab.text).map((d) => ({
+          ? definitions(languageFor(tab.path).syntax, tab.text).map((d) => ({
               id: `${d.offset}`,
               label: d.name,
               keys: d.kind,

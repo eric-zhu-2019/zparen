@@ -4,6 +4,7 @@ import { EditorView, closeHoverTooltips, hoverTooltip, showTooltip, type Tooltip
 import * as actions from "../actions";
 import { isSymbolChar, packageAt, symbolAt } from "../lisp/forms";
 import { formAt, parse } from "../lisp/tree";
+import { syntaxOf } from "./syntax";
 
 const cache = new Map<string, string | null>();
 
@@ -49,9 +50,10 @@ export const lispHover = hoverTooltip(
     if (view.state.field(docTip, false) || hoversDiagnostic(view.state, pos, side)) return null;
     const text = view.state.doc.toString();
     if (!isSymbolChar(text[pos] ?? "") && !isSymbolChar(text[pos - 1] ?? "")) return null;
-    const node = formAt(parse(text), pos);
+    const syntax = syntaxOf(view.state);
+    const node = formAt(parse(syntax, text), pos);
     if (node && node.kind !== "atom") return null;
-    const sym = symbolAt(text, pos);
+    const sym = symbolAt(syntax, text, pos);
     if (!sym || sym.name.startsWith(":") || /^[-+]?\d/.test(sym.name)) return null;
     const doc = await describe(sym.name, packageAt(text, pos) ?? "COMMON-LISP-USER");
     if (!doc) return null;
@@ -115,7 +117,8 @@ export const docTips = [
 export function showDocTip(view: EditorView): boolean {
   const text = view.state.doc.toString();
   const pos = view.state.selection.main.head;
-  const sym = symbolAt(text, pos) ?? symbolAt(text, pos + 1);
+  const syntax = syntaxOf(view.state);
+  const sym = symbolAt(syntax, text, pos) ?? symbolAt(syntax, text, pos + 1);
   if (!sym) return false;
   void describe(sym.name, packageAt(text, pos) ?? "COMMON-LISP-USER").then((doc) =>
     view.dispatch({

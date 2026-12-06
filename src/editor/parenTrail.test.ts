@@ -5,13 +5,14 @@ import { buildDocument } from "./lispSyntax";
 import { initParinferSync } from "./parinfer";
 import { run_parinfer, text_width } from "./parinfer/pkg/parinfer_wasm.js";
 import { parenTrails } from "./parenTrail";
+import { COMMON_LISP } from "../lisp/syntax";
 
 initParinferSync({ module: readFileSync(new URL("./parinfer/pkg/parinfer_wasm_bg.wasm", import.meta.url)) });
 
 /** The trails as parinfer reports them: line, and start and end column in display width. */
 function ours(source: string): string[] {
   const doc = Text.of(source.split("\n"));
-  return parenTrails(buildDocument(source), doc).map(([from, to]) => {
+  return parenTrails(buildDocument(COMMON_LISP, source), doc).map(([from, to]) => {
     const line = doc.lineAt(from);
     const col = (pos: number) => text_width(line.text.slice(0, pos - line.from));
     return `${line.number - 1}:${col(from)}-${col(to)}`;
@@ -28,7 +29,7 @@ function parinfers(source: string): { text: string; trails: string[] } | null {
 
 const trailText = (source: string) => {
   const doc = Text.of(source.split("\n"));
-  return parenTrails(buildDocument(source), doc).map(([from, to]) => source.slice(from, to));
+  return parenTrails(buildDocument(COMMON_LISP, source), doc).map(([from, to]) => source.slice(from, to));
 };
 
 describe("paren trails", () => {

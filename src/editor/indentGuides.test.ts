@@ -2,11 +2,12 @@ import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { activeGuide, indentGuides } from "./indentGuides";
 import { buildDocument } from "./lispSyntax";
+import { COMMON_LISP } from "../lisp/syntax";
 
 /** Each line with a | at each guide's column, over the space there. */
 function draw(source: string): string {
   const doc = Text.of(source.split("\n"));
-  const guides = indentGuides(buildDocument(source), doc);
+  const guides = indentGuides(buildDocument(COMMON_LISP, source), doc);
   return source
     .split("\n")
     .map((text, i) => {
@@ -40,16 +41,16 @@ describe("indent guides", () => {
 
   it("are the depth of their paren", () => {
     const text = "(a\n  (b\n    c))";
-    const guides = indentGuides(buildDocument(text), Text.of(text.split("\n")));
+    const guides = indentGuides(buildDocument(COMMON_LISP, text), Text.of(text.split("\n")));
     expect(guides.get(3)!.map((g) => g.depth)).toEqual([0, 1]);
   });
 
   it("mark the innermost form around the cursor that spans lines", () => {
     const text = "(a\n  (b\n    (c d)))";
     const doc = Text.of(text.split("\n"));
-    const tree = buildDocument(text);
+    const tree = buildDocument(COMMON_LISP, text);
     expect(activeGuide(tree, doc, text.indexOf("d"))).toBe(text.indexOf("(b"));
     expect(activeGuide(tree, doc, text.indexOf("a"))).toBe(0);
-    expect(activeGuide(buildDocument("(a b)"), Text.of(["(a b)"]), 1)).toBe(null);
+    expect(activeGuide(buildDocument(COMMON_LISP, "(a b)"), Text.of(["(a b)"]), 1)).toBe(null);
   });
 });

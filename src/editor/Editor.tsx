@@ -7,6 +7,7 @@ import * as actions from "../actions";
 import { useSettings } from "../settings";
 import { liveDebugSpot, useStore } from "../store";
 import { activeEditor, notesToDiagnostics, viewPath } from "./commands";
+import { syntaxOf } from "./syntax";
 import { setBound, setBreakpoints } from "./breakpoints";
 import { setDebugSpot } from "./debugSpot";
 import {
@@ -26,6 +27,7 @@ import { unifiedMergeView } from "@codemirror/merge";
 import { structureExtension } from "./structure";
 import { editorMenu } from "./contextMenu";
 import { ContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
+import { languageFor } from "../language";
 
 /**
  * The change that turns `from` into `to`: the span between their common start
@@ -104,6 +106,7 @@ export function Editor({ pane }: { pane: number }) {
     const st = EditorState.create({
       doc: tab?.text ?? "",
       extensions: editorExtensions({
+        language: languageFor(path),
         vim: useSettings.getState().vim,
         structure: useSettings.getState().parinfer ? structureExtension() : fallbackStructure,
         onChange: (text) => {
@@ -213,7 +216,7 @@ export function Editor({ pane }: { pane: number }) {
   useEffect(() => {
     const v = view.current;
     if (!v || !activeTab) return;
-    v.dispatch(setDiagnostics(v.state, notesToDiagnostics(notes ?? [], v.state.doc.toString())));
+    v.dispatch(setDiagnostics(v.state, notesToDiagnostics(syntaxOf(v.state), notes ?? [], v.state.doc.toString())));
   }, [notes, activeTab]);
 
   useEffect(() => {

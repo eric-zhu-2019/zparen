@@ -6,11 +6,12 @@ import { highlightTree } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
 import { lisp } from "./lisp";
 import { buildDocument, buildTree, highlightLispHtml, lispHighlighter, looksLikeLisp, type Region, regionTree, sessionRegions } from "./lispSyntax";
+import { COMMON_LISP } from "../lisp/syntax";
 
 /** Each colored token as [text, class], class shortened: "tok-def" → "def", "cm-paren-1" → "p1". */
 function tokens(text: string, regions?: Region[]): [string, string][] {
   const out: [string, string][] = [];
-  highlightTree(buildTree(text, regions), lispHighlighter, (from, to, cls) => {
+  highlightTree(buildTree(COMMON_LISP, text, regions), lispHighlighter, (from, to, cls) => {
     out.push([text.slice(from, to), cls.replace(/^tok-/, "").replace(/^cm-paren-/, "p")]);
   });
   return out;
@@ -133,14 +134,14 @@ describe("Lisp highlighting by region", () => {
 
   it("reuses a region's tree in place of reading it again", () => {
     const text = "x (a b)";
-    const reused = regionTree("(a b)", "data");
+    const reused = regionTree(COMMON_LISP, "(a b)", "data");
     expect(tokens(text, [{ from: 2, to: 7, mode: "data", tree: reused }])).toEqual(tokens(text, [{ from: 2, to: 7, mode: "data" }]));
   });
 });
 
 describe("code shown as HTML", () => {
   it("escapes the text and colors it the same way", () => {
-    expect(highlightLispHtml('(defun f () "<b>")')).toBe(
+    expect(highlightLispHtml(COMMON_LISP, '(defun f () "<b>")')).toBe(
       '<span class="cm-paren-0">(</span><span class="tok-special">defun</span> <span class="tok-def">f</span> ' +
         '<span class="cm-paren-1">(</span><span class="cm-paren-1">)</span> <span class="tok-string">&quot;&lt;b&gt;&quot;</span><span class="cm-paren-0">)</span>',
     );
@@ -148,7 +149,7 @@ describe("code shown as HTML", () => {
 
   it("reads a REPL session: prompts, inputs as code, and printed values as data", () => {
     const text = 'CL-USER> (list \'if "a)\nb")\n(IF "a)\nb")\nCL-USER> 1\n1';
-    expect(sessionRegions(text).map((r) => [text.slice(r.from, r.to), r.mode])).toEqual([
+    expect(sessionRegions(COMMON_LISP, text).map((r) => [text.slice(r.from, r.to), r.mode])).toEqual([
       ["CL-USER> ", "prompt"],
       ['(list \'if "a)\nb")\n', "code"],
       ['(IF "a)\nb")\n', "data"],
@@ -156,7 +157,7 @@ describe("code shown as HTML", () => {
       ["1\n", "code"],
       ["1", "data"],
     ]);
-    expect(highlightLispHtml("CL-USER> (+ 1 2)\n3")).toContain('<span class="tok-prompt">CL-USER&gt; </span>');
+    expect(highlightLispHtml(COMMON_LISP, "CL-USER> (+ 1 2)\n3")).toContain('<span class="tok-prompt">CL-USER&gt; </span>');
   });
 
   it("tells a block of Lisp from other text", () => {
@@ -216,7 +217,7 @@ describe("an editor's tree after edits", () => {
       const at = random(state.doc.length);
       const change = random(3) === 0 ? { from: at, to: Math.min(state.doc.length, at + random(40)) } : { from: at, insert: pieces[random(pieces.length)] };
       state = state.update({ changes: change }).state;
-      expect(shown(syntaxTree(state)), `after edit ${i}`).toEqual(shown(buildDocument(state.doc.toString())));
+      expect(shown(syntaxTree(state)), `after edit ${i}`).toEqual(shown(buildDocument(COMMON_LISP, state.doc.toString())));
     }
   });
 });

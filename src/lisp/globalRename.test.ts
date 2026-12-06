@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyEdits, candidates } from "./globalRename";
+import { COMMON_LISP } from "./syntax";
 
 const shown = (text: string, path = "/p/src/a.lisp") =>
-  candidates(text, path, "area").map((c) => `${c.designator ? "designator" : "code"} ${c.pkg} ${c.token} ${text.slice(c.from, c.to)}`);
+  candidates(COMMON_LISP, text, path, "area").map((c) => `${c.designator ? "designator" : "code"} ${c.pkg} ${c.token} ${text.slice(c.from, c.to)}`);
 
 describe("tokens that could name a global symbol", () => {
   it("finds code tokens with the file's package at that point, qualified or not, quoted or not", () => {

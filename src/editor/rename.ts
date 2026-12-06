@@ -3,6 +3,7 @@ import { EditorView, showTooltip, type Tooltip } from "@codemirror/view";
 import * as actions from "../actions";
 import { backend } from "../backend";
 import { type Edit, localRename, renameLocal } from "../lisp/rename";
+import { syntaxOf } from "./syntax";
 import { get } from "../store";
 import { bufferPackage } from "./commands";
 import { planGlobalRename } from "./renameGlobal";
@@ -58,7 +59,7 @@ function renameBox(view: EditorView, t: Target) {
     if (t.global) return renameGlobal(t.global);
     const name = input.value.trim();
     const text = view.state.doc.toString();
-    const r = renameLocal(text, t.pos, name);
+    const r = renameLocal(syntaxOf(view.state), text, t.pos, name);
     if (!r.ok) return void (error.textContent = r.reason);
     let unchecked: string | null = null;
     if (r.edits.length && override !== name) {
@@ -125,7 +126,7 @@ async function checkRename(view: EditorView, text: string, edits: Edit[], owner:
 export function renameAtCursor(view: EditorView): boolean {
   const pos = view.state.selection.main.head;
   const text = view.state.doc.toString();
-  const r = localRename(text, pos);
+  const r = localRename(syntaxOf(view.state), text, pos);
   if (!r.ok && r.global) {
     const token = text.slice(r.global.from, r.global.to);
     const nameFrom = r.global.from + token.lastIndexOf(":") + 1;

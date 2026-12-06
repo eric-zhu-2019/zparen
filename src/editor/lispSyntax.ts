@@ -6,6 +6,7 @@
 import { defineLanguageFacet, languageDataProp } from "@codemirror/language";
 import { NodeProp, NodeSet, NodeType, Tree, type TreeFragment } from "@lezer/common";
 import { highlightTree, styleTags, Tag, tagHighlighter, tags as t } from "@lezer/highlight";
+import type { Syntax } from "../lisp/syntax";
 import { forms, type Node, parse } from "../lisp/tree";
 
 /**
@@ -242,13 +243,13 @@ function shift(nodes: Node[], by: number) {
 }
 
 /** Adds the region's tokens, without its wrapper node, to `out`. */
-function regionContent(text: string, region: Region, out: number[]) {
+function regionContent(syntax: Syntax, text: string, region: Region, out: number[]) {
   const code = region.mode === "code";
   let slice = text.slice(region.from, region.to);
   const spans = code ? [] : unreadables(slice);
   // Printed objects are read as blanks, then put back as one token each, inside the list they sit in.
   for (const [a, b] of spans) slice = slice.slice(0, a) + " ".repeat(b - a) + slice.slice(b);
-  const nodes = parse(slice);
+  const nodes = parse(syntax, slice);
   const strays = strayCloses(slice, nodes);
   const opaque = new Set<Node>();
   for (const [a, b] of spans) {
@@ -281,9 +282,9 @@ function cuts(text: string, nodes: Node[]): number[] {
 const CHUNK_SIZE = 2048;
 
 /** Chunks of the text from `from` to `to`, read now, which must start and end at clean cuts. */
-function readChunks(text: string, from: number, to: number): { from: number; to: number; tree: Tree }[] {
+function readChunks(syntax: Syntax, text: string, from: number, to: number): { from: number; to: number; tree: Tree }[] {
   const slice = text.slice(from, to);
-  const nodes = parse(slice);
+  const nodes = parse(syntax, slice);
   const strays = strayCloses(slice, nodes).map((x) => x + from);
   shift(nodes, from);
   const bounds = [from];
@@ -310,10 +311,10 @@ function readChunks(text: string, from: number, to: number): { from: number; to:
  * top level again: after a newline, with every form, string and comment
  * closed, and no quote or #+ waiting for a form.
  */
-function endsClean(text: string, from: number, to: number): boolean {
+function endsClean(syntax: Syntax, text: string, from: number, to: number): boolean {
   if (to < text.length && text[to - 1] !== "\n") return false;
   const slice = text.slice(from, to);
-  const nodes = parse(slice);
+  const nodes = parse(syntax, slice);
   let end = 0;
   for (const n of nodes) {
     if (n.to >= slice.length && to < text.length) return false;
@@ -327,7 +328,7 @@ function endsClean(text: string, from: number, to: number): boolean {
  * from a change to the next chunk that still starts at the top level is read
  * again. Typing in a long file reads a few thousand characters, not the file.
  */
-export function buildDocument(text: string, fragments: readonly TreeFragment[] = []): Tree {
+export function buildDocument(syntax: Syntax, text: string, fragments: readonly TreeFragment[] = []): Tree {
   const kept: { from: number; to: number; tree: Tree }[] = [];
   for (const f of fragments) {
     const old = f.tree;
@@ -345,26 +346,26 @@ export function buildDocument(text: string, fragments: readonly TreeFragment[] =
     if (k.from < pos) continue;
     // Keeping a chunk after a change needs the text before it to end at the top level.
     // When it does not, as after typing an open paren or quote, the rest reads differently.
-    if (k.from > pos && !endsClean(text, pos, k.from)) break;
-    if (k.from > pos) chunks.push(...readChunks(text, pos, k.from));
+    if (k.from > pos && !endsClean(syntax, text, pos, k.from)) break;
+    if (k.from > pos) chunks.push(...readChunks(syntax, text, pos, k.from));
     chunks.push(k);
     pos = k.to;
   }
-  if (pos < text.length || chunks.length === 0) chunks.push(...readChunks(text, pos, text.length));
+  if (pos < text.length || chunks.length === 0) chunks.push(...readChunks(syntax, text, pos, text.length));
   const out: number[] = [];
   chunks.forEach((c, i) => out.push(i, c.from, c.to, -1));
   return Tree.build({ buffer: out, nodeSet, topID: id("Document"), length: text.length, reused: chunks.map((c) => c.tree) });
 }
 
 /** A tree of one region, positioned from 0, to reuse while the region's text stays. */
-export function regionTree(text: string, mode: "code" | "data"): Tree {
+export function regionTree(syntax: Syntax, text: string, mode: "code" | "data"): Tree {
   const out: number[] = [];
-  regionContent(text, { from: 0, to: text.length, mode }, out);
+  regionContent(syntax, text, { from: 0, to: text.length, mode }, out);
   return Tree.build({ buffer: out, nodeSet, topID: id(mode === "code" ? "Code" : "Data"), length: text.length });
 }
 
 /** The syntax tree of `text` read by `regions`, which must be in order and not overlap. */
-export function buildTree(text: string, regions: Region[] = [{ from: 0, to: text.length, mode: "code" }]): Tree {
+export function buildTree(syntax: Syntax, text: string, regions: Region[] = [{ from: 0, to: text.length, mode: "code" }]): Tree {
   const out: number[] = [];
   const reused: Tree[] = [];
   let pos = 0;
@@ -379,7 +380,7 @@ export function buildTree(text: string, regions: Region[] = [{ from: 0, to: text
       reused.push(r.tree);
     } else {
       const start = out.length;
-      regionContent(text, r, out);
+      regionContent(syntax, text, r, out);
       out.push(id(r.mode === "code" ? "Code" : "Data"), r.from, r.to, out.length + 4 - start);
     }
   }
@@ -400,7 +401,7 @@ export function looksLikeLisp(text: string): boolean {
  * its form ends; the lines after it, up to the next prompt, are what Lisp
  * printed. Without a prompt the whole block is code.
  */
-export function sessionRegions(text: string): Region[] {
+export function sessionRegions(syntax: Syntax, text: string): Region[] {
   const prompts: { from: number; to: number }[] = [];
   for (let at = 0; at <= text.length; ) {
     const end = text.indexOf("\n", at);
@@ -417,7 +418,7 @@ export function sessionRegions(text: string): Region[] {
     const next = i + 1 < prompts.length ? prompts[i + 1].from : text.length;
     regions.push({ from: p.from, to: p.to, mode: "prompt" });
     const input = text.slice(p.to, next);
-    const form = forms(parse(input))[0];
+    const form = forms(parse(syntax, input))[0];
     const complete = form && (form.kind === "list" ? form.closed : form.kind !== "string" || (form.to - form.start > 1 && input[form.to - 1] === '"'));
     let inputEnd = next;
     if (complete) {
@@ -436,8 +437,8 @@ export function sessionRegions(text: string): Region[] {
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Lisp code as HTML in the editor's colors, for code that is shown, not edited. */
-export function highlightLispHtml(code: string): string {
-  const tree = buildTree(code, sessionRegions(code));
+export function highlightLispHtml(syntax: Syntax, code: string): string {
+  const tree = buildTree(syntax, code, sessionRegions(syntax, code));
   let html = "";
   let pos = 0;
   highlightTree(tree, lispHighlighter, (from, to, classes) => {

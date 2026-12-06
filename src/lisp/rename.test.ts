@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { renameLocal } from "./rename";
+import { COMMON_LISP } from "./syntax";
 
 /** `src` with the symbol at `|` renamed to `to`, or the reason it was refused. */
 function rename(src: string, to: string): string {
   const pos = src.indexOf("|");
   const text = src.replace("|", "");
-  const r = renameLocal(text, pos, to);
+  const r = renameLocal(COMMON_LISP, text, pos, to);
   if (!r.ok) return `refused: ${r.reason}`;
   let out = text;
   for (const e of [...r.edits].reverse()) out = out.slice(0, e.from) + e.insert + out.slice(e.to);

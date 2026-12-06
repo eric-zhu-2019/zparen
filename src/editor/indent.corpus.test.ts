@@ -7,6 +7,7 @@ import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { forms, parse } from "../lisp/tree";
 import { lispIndentation, reindentRange } from "./indent";
+import { COMMON_LISP } from "../lisp/syntax";
 
 // SLIME's defaults ("basic-common" style). A case that sets any of these to
 // something else tests an option ZParen does not have.
@@ -38,7 +39,7 @@ function corpus(): Case[] {
   const text = readFileSync(new URL("./fixtures/slime-cl-indent-test.txt", import.meta.url), "utf8");
   const cases: Case[] = [];
   let current: { name: string; settings: [string, string][] } | null = null;
-  for (const node of parse(text)) {
+  for (const node of parse(COMMON_LISP, text)) {
     const src = text.slice(node.from, node.to);
     if (node.kind === "comment") {
       const header = /^;;; Test: (\S+)/.exec(src);

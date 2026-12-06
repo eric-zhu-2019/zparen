@@ -6,6 +6,7 @@ import type { EditorView } from "@codemirror/view";
 import type { EditorContext } from "../protocol/EditorContext";
 import * as actions from "../actions";
 import { symbolAt } from "../lisp/forms";
+import { syntaxOf } from "./syntax";
 import { get, set } from "../store";
 import {
   compileForm,
@@ -95,7 +96,7 @@ export function editorMenu(view: EditorView): Menu {
   const sel = view.state.selection.main;
   const picked = !sel.empty;
   const text = view.state.doc.toString();
-  const symbol = picked ? null : symbolAt(text, sel.head);
+  const symbol = picked ? null : symbolAt(syntaxOf(view.state), text, sel.head);
   const what = picked ? "Selection" : "Form";
   const items: Menu = [
     { id: "explain", label: picked ? "Explain This Code" : "Explain This Form", run: withCode((c, l) => askNow(c, l, EXPLAIN)) },
