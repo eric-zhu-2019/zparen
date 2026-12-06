@@ -26,7 +26,46 @@ pub enum DepManager {
 pub struct Project {
     pub root: String,
     pub name: String,
+    pub language: ProjectLanguage,
     pub managers: Vec<DepManager>,
+}
+
+/// The language a project's code is written in, which decides the Lisp it runs on.
+#[derive(Debug, Clone, Copy, Serialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ProjectLanguage {
+    CommonLisp,
+    Chez,
+    Racket,
+}
+
+impl ProjectLanguage {
+    /// Common Lisp when the root has a system definition, Lisp source, or a CL dependency file.
+    /// Otherwise the language of the source files in the root or in `src/`, and
+    /// Common Lisp when there are none, as for an empty folder.
+    fn detect(root: &Path) -> ProjectLanguage {
+        if root.join("qlfile").is_file() || root.join("ocicl.csv").is_file() {
+            return ProjectLanguage::CommonLisp;
+        }
+        let names: Vec<String> = [root.to_path_buf(), root.join("src")]
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let has = |exts: &[&str]| names.iter().any(|n| exts.iter().any(|x| n.ends_with(&format!(".{x}"))));
+        if has(&["asd", "lisp", "lsp", "cl"]) {
+            ProjectLanguage::CommonLisp
+        } else if names.iter().any(|n| n == "info.rkt") || has(&["rkt"]) {
+            ProjectLanguage::Racket
+        } else if has(&["ss", "sls", "scm", "sld"]) {
+            ProjectLanguage::Chez
+        } else {
+            ProjectLanguage::CommonLisp
+        }
+    }
 }
 
 /// How a new project gets its dependencies.
@@ -107,6 +146,10 @@ pub fn ocicl_runtime() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+fn name_of(root: &Path) -> String {
+    root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn has_asd(dir: &Path) -> bool {
     walk_has_asd(dir, 3)
 }
@@ -125,7 +168,11 @@ fn walk_has_asd(dir: &Path, depth: usize) -> bool {
 
 impl Project {
     pub fn detect(root: &Path) -> Project {
+        let language = ProjectLanguage::detect(root);
         let mut managers = Vec::new();
+        if language != ProjectLanguage::CommonLisp {
+            return Project { root: root.display().to_string(), name: name_of(root), language, managers };
+        }
         if root.join("qlfile").is_file() {
             let setup = root.join(".qlot/setup.lisp");
             managers.push(DepManager::Qlot { installed: setup.is_file(), setup: setup.display().to_string() });
@@ -152,11 +199,7 @@ impl Project {
                 managers.push(DepManager::Quicklisp { setup: setup.display().to_string() });
             }
         }
-        Project {
-            root: root.display().to_string(),
-            name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            managers,
-        }
+        Project { root: root.display().to_string(), name: name_of(root), language, managers }
     }
 
     /// Plain ASDF forms that prepare an image for this project, in load order.
@@ -391,6 +434,30 @@ mod tests {
     }
 
     #[test]
+    fn a_project_is_in_the_language_its_files_are_in() {
+        let at = |name: &str, files: &[&str]| {
+            let root = tmp(name);
+            for f in files {
+                let path = root.join(f);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+            Project::detect(&root)
+        };
+        assert_eq!(at("lang-empty", &[]).language, ProjectLanguage::CommonLisp, "an empty folder stays Common Lisp");
+        assert_eq!(at("lang-cl", &["app.asd", "src/main.lisp"]).language, ProjectLanguage::CommonLisp);
+        assert_eq!(at("lang-cl-scm", &["app.asd", "tools/x.scm", "notes.rkt"]).language, ProjectLanguage::CommonLisp, "a system definition wins");
+        assert_eq!(at("lang-qlot", &["qlfile", "main.rkt"]).language, ProjectLanguage::CommonLisp);
+        assert_eq!(at("lang-cl-script", &["main.lisp", "build.scm"]).language, ProjectLanguage::CommonLisp, "Lisp source without a system stays Common Lisp");
+        assert_eq!(at("lang-racket", &["info.rkt"]).language, ProjectLanguage::Racket);
+        assert_eq!(at("lang-racket-src", &["src/main.rkt"]).language, ProjectLanguage::Racket);
+        assert_eq!(at("lang-chez", &["main.ss", "lib/util.sls"]).language, ProjectLanguage::Chez);
+        assert_eq!(at("lang-chez-src", &["src/points.sls"]).language, ProjectLanguage::Chez);
+        let chez = at("lang-chez-managers", &["main.ss"]);
+        assert!(chez.managers.is_empty(), "a Chez project has no Common Lisp dependency managers: {:?}", chez.managers);
+    }
+
+    #[test]
     fn detects_vendor_and_qlot() {
         let root = tmp("detect");
         std::fs::create_dir_all(root.join("vendor/dep")).unwrap();
@@ -416,7 +483,7 @@ mod tests {
         // ocicl's runtime defines its version as a string constant, which loading it twice redefines.
         let runtime = root.join("ocicl-runtime.lisp");
         std::fs::write(&runtime, "(defpackage #:ocicl-runtime (:use #:cl))\n(in-package #:ocicl-runtime)\n(defconstant +version+ \"2.20.0\")\n").unwrap();
-        let p = Project { root: root.display().to_string(), name: "ocicl-again".into(), managers: vec![DepManager::Ocicl { runtime: runtime.display().to_string() }] };
+        let p = Project { root: root.display().to_string(), name: "ocicl-again".into(), language: ProjectLanguage::CommonLisp, managers: vec![DepManager::Ocicl { runtime: runtime.display().to_string() }] };
         let mut cmd = std::process::Command::new("sbcl");
         cmd.args(["--noinform", "--non-interactive", "--no-userinit"]);
         // A saved image has run the setup once already; starting from it runs it again.

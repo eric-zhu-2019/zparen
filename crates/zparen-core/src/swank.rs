@@ -3,10 +3,9 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use ts_rs::TS;
 use tokio::net::TcpStream;
-use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::{Mutex, broadcast, oneshot};
 
 pub fn encode(msg: &Sexp) -> Vec<u8> {
@@ -333,7 +332,7 @@ tokio::task_local! {
 /// A live Swank connection. Cheap to clone.
 #[derive(Clone)]
 pub struct Connection {
-    writer: Arc<Mutex<OwnedWriteHalf>>,
+    writer: Arc<Mutex<Box<dyn AsyncWrite + Send + Unpin>>>,
     pending: Pending,
     next_id: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
@@ -343,10 +342,16 @@ impl Connection {
     pub async fn connect(port: u16) -> std::io::Result<Connection> {
         let stream = TcpStream::connect(("127.0.0.1", port)).await?;
         stream.set_nodelay(true)?;
-        let (mut reader, writer) = stream.into_split();
+        let (reader, writer) = stream.into_split();
+        Ok(Connection::over(reader, writer))
+    }
+
+    /// A connection that reads Swank messages from `reader` and writes them to `writer`,
+    /// such as a Lisp's stdout and stdin.
+    pub fn over(mut reader: impl AsyncRead + Send + Unpin + 'static, writer: impl AsyncWrite + Send + Unpin + 'static) -> Connection {
         let (events, _) = broadcast::channel(4096);
         let conn = Connection {
-            writer: Arc::new(Mutex::new(writer)),
+            writer: Arc::new(Mutex::new(Box::new(writer))),
             pending: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
             events,
@@ -369,7 +374,7 @@ impl Connection {
             }
             let _ = c.events.send(Event::Disconnected);
         });
-        Ok(conn)
+        conn
     }
 
     async fn dispatch(&self, msg: Message) {
@@ -465,6 +470,25 @@ mod tests {
     fn frames_with_utf8_byte_length() {
         let bytes = encode(&Sexp::str("λ"));
         assert_eq!(&bytes[..6], b"000004");
+    }
+
+    #[tokio::test]
+    async fn a_connection_runs_over_any_byte_stream() {
+        let (ours, theirs) = tokio::io::duplex(1024);
+        let (our_read, our_write) = tokio::io::split(ours);
+        let conn = Connection::over(our_read, our_write);
+        let mut events = conn.subscribe();
+        let (mut lisp_read, mut lisp_write) = tokio::io::split(theirs);
+        tokio::spawn(async move {
+            let request = Sexp::parse(&read_frame(&mut lisp_read).await.unwrap()).unwrap();
+            let Sexp::List(items) = request else { panic!("not a list") };
+            let id = items.last().unwrap().clone();
+            lisp_write.write_all(&encode(&Sexp::parse(r#"(:write-string "hi")"#).unwrap())).await.unwrap();
+            lisp_write.write_all(&encode(&Sexp::list([Sexp::kw("return"), Sexp::list([Sexp::kw("ok"), Sexp::Int(42)]), id]))).await.unwrap();
+        });
+        let value = conn.rex(Sexp::parse("(swank:eval-and-grab-output \"42\")").unwrap(), "CL-USER", Thread::T).await.unwrap();
+        assert_eq!(value, Sexp::Int(42));
+        assert!(matches!(events.recv().await.unwrap(), Event::Output { text, .. } if text == "hi"));
     }
 
     #[tokio::test]

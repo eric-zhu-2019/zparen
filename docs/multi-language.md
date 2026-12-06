@@ -198,14 +198,15 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 
 **Files.**
 
-- [ ] Edit `crates/zparen-core/src/swank.rs`, `session.rs`, `project.rs`, and `workbench.rs`.
-- [ ] Edit `src-tauri/src/lib.rs` if `SessionConfig` changes shape.
+- [x] Edit `crates/zparen-core/src/swank.rs` and `project.rs`.
+- [x] Regenerate `src/protocol/Project.ts` and add `src/protocol/ProjectLanguage.ts`.
 
 **Build.**
 
-- [ ] Let `Connection` run over any byte stream, not only a TCP socket. SBCL still uses TCP.
-- [ ] Add `Runtime` to the session start. `Runtime::Sbcl` is the only value in this step.
-- [ ] Add `language` to `Project`, found by `Project::detect`. Appendix E gives the rule.
+- [x] Let `Connection` run over any byte stream, not only a TCP socket. SBCL still uses TCP.
+- [x] Add `language` to `Project`, found by `Project::detect`. Appendix E gives the rule.
+
+`Runtime` moved to L5. With one value it changes no behavior, and L5 is its first user.
 
 **You see.**
 
@@ -248,7 +249,7 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 **Build.**
 
 - [ ] Write the Chez server. It speaks the Swank subset in Appendix E over stdin and stdout.
-- [ ] Add `Runtime::Chez`. It finds `chez` or `scheme` on the path, or the path in the Lisp settings.
+- [ ] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez` or `scheme` on the path, or the path in the Lisp settings.
 - [ ] Send Chez errors as `:debug` events with frames from the continuation inspector, one `Abort` restart, frame locals, and evaluation in a frame.
 
 **You see.**
@@ -514,9 +515,9 @@ Common Lisp and Coalton have every feature. Chez and Racket have none of these f
 
 `Project` gains `language: ProjectLanguage`, which is `CommonLisp`, `Chez`, or `Racket`. `Project::detect` applies these rules in order.
 
-1. If the root holds an `.asd` file, a `qlfile`, or `ocicl.csv`, the language is `CommonLisp`.
-2. If the root holds `info.rkt`, or `.rkt` files and no `.asd`, the language is `Racket`.
-3. If the root holds `.ss`, `.sls`, `.scm`, or `.sld` files and no `.asd`, the language is `Chez`.
+1. If the root or `src/` holds an `.asd`, `.lisp`, `.lsp`, or `.cl` file, or the root holds a `qlfile` or `ocicl.csv`, the language is `CommonLisp`.
+2. Otherwise, if the root or `src/` holds `info.rkt` or `.rkt` files, the language is `Racket`.
+3. Otherwise, if the root or `src/` holds `.ss`, `.sls`, `.scm`, or `.sld` files, the language is `Chez`.
 4. Otherwise the language is `CommonLisp`, as today.
 
 ### The Swank subset
