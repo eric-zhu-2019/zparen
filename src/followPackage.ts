@@ -2,15 +2,14 @@
 // as SLIME users get with a hook on buffer switches.
 
 import * as actions from "./actions";
+import { languageOf } from "./language";
 import { packageAt } from "./lisp/forms";
 import { useSettings } from "./settings";
 import { get, type State, useStore } from "./store";
 
-const LISP_FILE = /\.(lisp|lsp|cl|asd|ros)$/i;
-
 /** The package the code of the file at PATH is in: its last in-package, or null. */
 export function filePackage(path: string | null, text: string): string | null {
-  return path && LISP_FILE.test(path) ? (packageAt(text, text.length)?.toUpperCase() ?? null) : null;
+  return path && languageOf(path)?.id === "common-lisp" ? (packageAt(text, text.length)?.toUpperCase() ?? null) : null;
 }
 
 /**

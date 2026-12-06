@@ -11,6 +11,7 @@ import { Icon } from "./Icon";
 import { PackagesPanel } from "./Packages";
 import { EdgeHandle } from "./EdgeHandle";
 import { SIDEBAR_WIDTH, updateSettings, useSettings } from "../settings";
+import { languageOf } from "../language";
 import { SearchPanel } from "./Search";
 import { shortcut } from "../keys";
 
@@ -28,7 +29,7 @@ type Editing = { kind: "newFile" | "newDir"; dir: string } | { kind: "rename"; p
 type Menu = { x: number; y: number; entry: DirEntry | null };
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/"));
-const isLisp = (name: string) => /\.(lisp|asd|lsp|cl|ct|coal)$/.test(name);
+const isLisp = (name: string) => languageOf(name) !== null;
 
 /** The file tree as one model: which folders are open, and what each one holds. */
 function useFileTree(root: string) {

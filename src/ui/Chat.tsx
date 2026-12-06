@@ -14,6 +14,7 @@ import { set, useStore, type ChatItem } from "../store";
 import { elementOf } from "./dom";
 import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
+import { fenceLanguage } from "../language";
 import { backToLesson, useLearn } from "../learn/learn";
 import type { SessionInfo } from "../protocol/SessionInfo";
 
@@ -39,7 +40,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [done, setDone] = useState("");
   const lisp = /^(lisp|common-lisp|cl|)$/i.test(lang);
   // A block without a language is colored only when it reads as Lisp.
-  const colored = /^(lisp|common-lisp|commonlisp|cl|coalton)$/i.test(lang) || (!lang && looksLikeLisp(code));
+  const colored = fenceLanguage(lang) !== null || (!lang && looksLikeLisp(code));
   const html = useMemo(() => (colored ? highlightLispHtml(code) : null), [colored, code]);
   const flash = (msg: string) => {
     setDone(msg);
@@ -81,11 +82,10 @@ const markdown = new Marked({
     html: ({ text }) => escape(text),
     image: ({ href, text }) => `<span class="md-image">${escape(text || href)}</span>`,
     code: ({ text, lang }) =>
-      LISP_FENCE.test(lang ?? "") || (!lang && looksLikeLisp(text)) ? `<pre><code class="language-lisp">${highlightLispHtml(text)}</code></pre>` : false,
+      fenceLanguage(lang ?? "") || (!lang && looksLikeLisp(text)) ? `<pre><code class="language-lisp">${highlightLispHtml(text)}</code></pre>` : false,
   },
 });
 
-const LISP_FENCE = /^(lisp|common-lisp|commonlisp|cl|coalton)$/i;
 
 /** An answer's parts in order: Markdown as HTML, and each top-level code block with its own buttons. */
 export function answerParts(text: string): ({ html: string } | { lang: string; code: string })[] {

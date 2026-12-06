@@ -63,14 +63,12 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 **Files.**
 
 - [ ] Create `src/language.ts`.
-- [ ] Edit `src/actions.ts`, `src/ui/Sidebar.tsx`, `src/followPackage.ts`, `src/lisp/globalRename.ts`, `src/ui/Chat.tsx`, and `src/ui/MarkdownPreview.tsx`.
-- [ ] Edit `src/editor/setup.ts` and `src/editor/Editor.tsx`.
+- [ ] Edit `src/ui/Sidebar.tsx`, `src/followPackage.ts`, `src/ui/Chat.tsx`, and `src/ui/MarkdownPreview.tsx`.
 
 **Build.**
 
 - [ ] Add the `LANGUAGES` table and `languageOf(path)`. Appendix E gives the shape.
-- [ ] Replace the six file-extension regexes with `languageOf`.
-- [ ] Pass the language to `editorExtensions`.
+- [ ] Replace the regexes that ask which language a file or a code fence is with `languageOf` and `fenceLanguage`. Keep `isLispSource` in `actions.ts`, which means the files a CL session compiles.
 
 **You see.**
 
@@ -108,12 +106,12 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 
 - [ ] Edit `src/lisp/tree.ts` and `src/lisp/forms.ts`.
 - [ ] Edit the 23 modules that call them. `npx tsc --noEmit` lists every call site.
-- [ ] Create `src/editor/syntax.ts`.
+- [ ] Create `src/editor/syntax.ts`. Edit `src/editor/setup.ts` and `src/editor/Editor.tsx`.
 
 **Build.**
 
 - [ ] Add a required `syntax` parameter to `parse`, `parseRange`, and the `forms.ts` scanner functions. Let `npx tsc --noEmit` find every caller.
-- [ ] Give the editor a facet that holds the file's syntax, and read it at each editor call site.
+- [ ] Pass the file's language to `editorExtensions`. Give the editor a facet that holds the file's syntax, and read it at each editor call site.
 - [ ] Pass the Common Lisp syntax at every other call site.
 
 **You see.**
