@@ -45,6 +45,7 @@
     "resources": {
       "../resources/swank/": "resources/swank/",
       "../resources/lisp/": "resources/lisp/",
+      "../resources/scheme/": "resources/scheme/",
       "sbcl/": "sbcl/",
       "clcs/": "clcs/"
     },

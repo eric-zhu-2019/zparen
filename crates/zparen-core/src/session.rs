@@ -8,9 +8,30 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
+/// The Lisp a session runs on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Runtime {
+    #[default]
+    Sbcl,
+    Chez,
+}
+
+impl Runtime {
+    /// A form whose value names the Lisp and its version.
+    pub fn version_form(self) -> &'static str {
+        match self {
+            Runtime::Sbcl => "(lisp-implementation-version)",
+            Runtime::Chez => "(scheme-version)",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
+    pub runtime: Runtime,
     pub sbcl: PathBuf,
+    /// The Chez Scheme program, for `Runtime::Chez`.
+    pub chez: PathBuf,
     /// SBCL_HOME for an SBCL that is not installed, such as the one bundled with the app.
     pub sbcl_home: Option<PathBuf>,
     /// An SBCL to fall back on, laid out as bin/sbcl and lib/sbcl.
@@ -72,7 +93,9 @@ impl SessionConfig {
 
     pub fn new(resources: impl Into<PathBuf>) -> SessionConfig {
         SessionConfig {
+            runtime: Runtime::Sbcl,
             sbcl: find_sbcl(),
+            chez: find_chez(),
             sbcl_home: None,
             bundled_sbcl: None,
             resources: resources.into(),
@@ -186,6 +209,24 @@ pub fn find_sbcl() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("sbcl"))
 }
 
+/// The Chez Scheme program: `$ZPAREN_CHEZ`, else `chez` or `scheme` on the path
+/// or in the usual install folders.
+pub fn find_chez() -> PathBuf {
+    if let Some(p) = std::env::var_os("ZPAREN_CHEZ") {
+        return PathBuf::from(p);
+    }
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].iter().map(PathBuf::from))
+        .collect();
+    ["chez", "scheme"]
+        .iter()
+        .flat_map(|name| dirs.iter().map(move |d| d.join(name)))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("chez"))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("could not start {sbcl}: {source}")]
@@ -198,6 +239,8 @@ pub enum StartError {
     Timeout(Duration, String),
     #[error("could not connect to Swank: {0}")]
     Connect(std::io::Error),
+    #[error("{lisp} did not answer. Output:\n{output}")]
+    NoAnswer { lisp: &'static str, output: String },
 }
 
 pub struct Session {
@@ -217,8 +260,49 @@ const TAIL_LINES: usize = 40;
 
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Chez loads no image, so it answers at once or not at all.
+const CHEZ_START_TIMEOUT: Duration = Duration::from_secs(15);
+
 impl Session {
     pub async fn start(cfg: &SessionConfig) -> Result<Session, StartError> {
+        match cfg.runtime {
+            Runtime::Sbcl => Session::start_sbcl(cfg).await,
+            Runtime::Chez => Session::start_chez(cfg).await,
+        }
+    }
+
+    /// Chez runs ZParen's server, which speaks Swank on its stdin and stdout.
+    async fn start_chez(cfg: &SessionConfig) -> Result<Session, StartError> {
+        let mut cmd = Command::new(&cfg.chez);
+        cmd.arg("--script").arg(cfg.resources.join("scheme/chez/zparen.ss"));
+        if !cfg.debug_code {
+            cmd.arg("--no-debug-code");
+        }
+        cmd.current_dir(&cfg.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|source| StartError::Spawn { sbcl: cfg.chez.display().to_string(), source })?;
+        let conn = Connection::over(child.stdout.take().expect("piped stdout"), child.stdin.take().expect("piped stdin"));
+        let tail = Tail::default();
+        let stderr = BufReader::new(child.stderr.take().expect("piped stderr")).lines();
+        let readers = vec![forward_lines(stderr, conn.clone(), tail.clone())];
+        let hello = Sexp::parse("(swank:connection-info)").expect("static form");
+        let answered = tokio::time::timeout(CHEZ_START_TIMEOUT, conn.rex(hello, "COMMON-LISP-USER", Thread::T)).await;
+        if !matches!(answered, Ok(Ok(_))) {
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(1), futures::future::join_all(readers)).await;
+            let output = tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+            return Err(StartError::NoAnswer { lisp: "Chez Scheme", output });
+        }
+        Ok(Session {
+            conn,
+            pid: child.id(),
+            child: Arc::new(Mutex::new(child)),
+            stdin: std::sync::Mutex::new(None),
+            tail,
+            readers: std::sync::Mutex::new(readers),
+        })
+    }
+
+    async fn start_sbcl(cfg: &SessionConfig) -> Result<Session, StartError> {
         let core = match &cfg.core {
             Some(image) => image.clone(),
             None => ensure_core(cfg).await?,

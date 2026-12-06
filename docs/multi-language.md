@@ -242,15 +242,19 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 
 **Files.**
 
-- [ ] Create `resources/scheme/chez/zparen.ss`.
-- [ ] Edit `crates/zparen-core/src/session.rs` and `project.rs`.
-- [ ] Create `crates/zparen-core/tests/chez.rs`.
+- [x] Create `resources/scheme/chez/zparen.ss`.
+- [x] Edit `crates/zparen-core/src/session.rs`, `workbench.rs`, and `src-tauri/tauri.conf.json`.
+- [x] Create `crates/zparen-core/tests/chez.rs`.
 
 **Build.**
 
-- [ ] Write the Chez server. It speaks the Swank subset in Appendix E over stdin and stdout.
-- [ ] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez` or `scheme` on the path, or the path in the Lisp settings.
-- [ ] Send Chez errors as `:debug` events with frames from the continuation inspector, one `Abort` restart, frame locals, and evaluation in a frame.
+- [x] Write the Chez server. It speaks the Swank subset in Appendix E over stdin and stdout.
+- [x] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez` or `scheme` on the path or in the usual install folders, or `$ZPAREN_CHEZ`. A setting for the path comes in L8.
+- [x] Send Chez errors as `:debug` events with frames, one `Abort` restart, frame locals, and evaluation in a frame.
+
+The frames do not come from the continuation inspector. Chez keeps no frame for a tail call and no dead variable, so `(f 5)` with `(define (f x) (car x))` shows no `f` and no `x`, even at `debug-level` 3. With debug code on, the server's `define` records each call's name and arguments as a continuation attachment, as Racket CS does for errortrace. A tail call replaces the caller's attachment, so loops still run in constant space. Locals are a procedure's arguments, not its `let` variables. Procedures in a `library` form use Chez's own `define` and show no frame.
+
+`swank-macroexpand-1` returns the full expansion, because Chez has no one-step expander. The REPL does not read standard input, and output reaches the REPL in 4,096-character chunks or when the request ends.
 
 **You see.**
 
@@ -337,7 +341,7 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 **Files.**
 
 - [ ] Create `resources/scheme/racket/zparen.rkt`.
-- [ ] Edit `crates/zparen-core/src/session.rs` and `project.rs`.
+- [x] Edit `crates/zparen-core/src/session.rs`, `workbench.rs`, and `src-tauri/tauri.conf.json`.
 - [ ] Create `crates/zparen-core/tests/racket.rs`.
 - [ ] Edit `e2e/ide.spec.ts`.
 

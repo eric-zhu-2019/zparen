@@ -3,8 +3,8 @@ use crate::course::{self, CourseFile, CourseGitOp, CourseGitReply};
 use crate::files;
 use crate::search;
 use crate::ops::{Op, Reply};
-use crate::project::{self, NewDeps, NewLanguage, Project};
-use crate::session::{use_macos_ca_bundle, Session, SessionConfig};
+use crate::project::{self, NewDeps, NewLanguage, Project, ProjectLanguage};
+use crate::session::{use_macos_ca_bundle, Runtime, Session, SessionConfig};
 use crate::sexp::Sexp;
 use crate::swank::{Debugger, Event, Thread};
 use serde::{Deserialize, Serialize};
@@ -451,8 +451,14 @@ impl Workbench {
         self.set_state(SessionState::Starting).await;
         let project = self.inner.lock().await.project.clone();
         let mut cfg = self.configured();
+        cfg.runtime = match project.as_ref().map(|p| p.language) {
+            Some(ProjectLanguage::Chez) => Runtime::Chez,
+            _ => Runtime::Sbcl,
+        };
         if let Some(p) = &project {
             cfg.cwd = PathBuf::from(&p.root);
+        }
+        if let (Some(p), Runtime::Sbcl) = (&project, cfg.runtime) {
             let image = self.image_path(p);
             if let Ok(core) = crate::session::core_path(&cfg).await
                 && image_info(&image, &core, Path::new(&p.root), cfg.debug_code).is_some_and(|i| i.used)
@@ -468,7 +474,7 @@ impl Workbench {
             }
         };
         self.forward(&session);
-        if let Some(p) = &project {
+        if let (Some(p), Runtime::Sbcl) = (&project, cfg.runtime) {
             for form in p.setup_forms() {
                 let op = Op::Eval { form: form.to_string(), package: "COMMON-LISP-USER".into() };
                 if let Err(e) = op.run(&session.conn).await {
@@ -478,7 +484,7 @@ impl Workbench {
                 }
             }
         }
-        let version_op = Op::Eval { form: "(lisp-implementation-version)".into(), package: "CL-USER".into() };
+        let version_op = Op::Eval { form: cfg.runtime.version_form().into(), package: "CL-USER".into() };
         let version = match version_op.run(&session.conn).await {
             Ok(Reply::Evaluated { value, .. }) => value.trim_matches('"').to_string(),
             _ => String::new(),
