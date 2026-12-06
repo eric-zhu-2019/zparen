@@ -7,7 +7,7 @@ import type { ProviderStatus } from "../protocol/ProviderStatus";
 import type { LispOptions } from "../protocol/LispOptions";
 import type { McpInfo } from "../protocol/McpInfo";
 import { type Settings as EditorSettings, updateSettings, useSettings } from "../settings";
-import { set, useStore } from "../store";
+import { hasFeature, set, useStore } from "../store";
 import { pickFile, revealInFinder } from "../platform";
 import { allThemes, readThemeFiles, type ThemeKind, useThemes } from "../themes";
 import { type PluginSetting, reloadPlugins, setPluginSetting, usePlugins } from "../plugins";
@@ -339,6 +339,7 @@ function Lisp() {
   const [draft, setDraft] = useState<LispOptions | null>(null);
   const [found, setFound] = useState<string | null>(null);
   const ready = useStore((s) => s.status.session.state !== "starting");
+  const image = useStore((s) => hasFeature("image", s));
 
   const load = async () => {
     const r = await actions.request({ type: "lispOptions" });
@@ -398,7 +399,7 @@ function Lisp() {
       <Row label="Debugging" hint="Keeps locals and stepping for code you compile, at some cost in speed. Builds are not affected.">
         <Toggle label="Compile for debugging" checked={draft.debugCode} onChange={(debugCode) => save({ ...draft, debugCode })} />
       </Row>
-      <StartupImage />
+      {image && <StartupImage />}
       <div className="settings-apply">
         <span className="setting-hint">
           {startedWith.state === "ready" ? "Changes apply the next time Lisp starts." : "Lisp stopped."}

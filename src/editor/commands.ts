@@ -13,7 +13,7 @@ import { designatorToken } from "../lisp/designators";
 import { localBinding, localsAt } from "../lisp/scope";
 import type { Fix } from "../protocol/Fix";
 import type { Note } from "../protocol/Note";
-import { appendTranscript, set, useStore } from "../store";
+import { appendTranscript, hasFeature, set, useStore } from "../store";
 import { markTour } from "../tour";
 import { showInline } from "./inline";
 import { lispPackage, regionOf, toRegion } from "./region";
@@ -205,7 +205,7 @@ export function compileFile(view: EditorView): boolean {
 }
 
 export function macroexpand(view: EditorView, all = false): boolean {
-  if (!all) return macrostep(view);
+  if (!all && hasFeature("macrostep")) return macrostep(view);
   const text = view.state.doc.toString();
   const head = view.state.selection.main.head;
   const syntax = syntaxOf(view.state);

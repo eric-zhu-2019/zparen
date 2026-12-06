@@ -3,7 +3,7 @@ import * as actions from "../actions";
 import { hyperspecUrl } from "../backend";
 import { trimDoc } from "../editor/hover";
 import type { SymbolInfo } from "../protocol/SymbolInfo";
-import { set, useStore } from "../store";
+import { hasFeature, set, useStore } from "../store";
 import { openExternal } from "../platform";
 import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
@@ -48,14 +48,18 @@ async function lookUp(symbol: string, pkg: string): Promise<Shown> {
   const standard = `(let ((s (ignore-errors (let ((*read-eval* nil) (*package* (or (find-package ${lispString(pkg)}) *package*)))
                                    (read-from-string ${lispString(symbol)})))))
   (and s (symbolp s) (eq (symbol-package s) (find-package "COMMON-LISP"))))`;
+  // The standard and Coalton's manual are Common Lisp's references, looked up with Common Lisp forms.
+  const references = hasFeature("hyperspec");
   const [described, arglist, hs, cl, coalton] = await Promise.all([
     actions.lisp({ op: "describe", symbol, package: pkg }).catch(() => null),
     actions.lisp({ op: "autodoc", form: [symbol, "", { cursor: true }], package: pkg }).catch(() => null),
-    actions.request({ type: "hyperspec", symbol }).catch(() => null),
-    actions.lisp({ op: "eval", form: standard, package: "COMMON-LISP-USER" }).catch(() => null),
-    actions
-      .lisp({ op: "eval", form: `(zparen::coalton-manual-page-named ${lispString(symbol)} ${lispString(pkg)})`, package: "COMMON-LISP-USER" })
-      .catch(() => null),
+    references ? actions.request({ type: "hyperspec", symbol }).catch(() => null) : null,
+    references ? actions.lisp({ op: "eval", form: standard, package: "COMMON-LISP-USER" }).catch(() => null) : null,
+    references
+      ? actions
+          .lisp({ op: "eval", form: `(zparen::coalton-manual-page-named ${lispString(symbol)} ${lispString(pkg)})`, package: "COMMON-LISP-USER" })
+          .catch(() => null)
+      : null,
   ]);
   return {
     doc: described?.kind === "text" ? trimDoc(described.text, Infinity) : null,
@@ -190,9 +194,11 @@ export function DocsPanel() {
   /** A page of Coalton's manual chosen to read, which shows in place of the topic until the topic changes. */
   const [reading, setReading] = useState<string | null>(null);
   const [coaltonLoaded, setCoaltonLoaded] = useState(false);
+  const packages = useStore((s) => hasFeature("packages", s));
 
   useEffect(() => {
     setReading(null);
+    if (!hasFeature("hyperspec")) return setCoaltonLoaded(false);
     let live = true;
     actions
       .lisp({ op: "eval", form: `(and (find-package "COALTON") t)`, package: "COMMON-LISP-USER" })
@@ -230,7 +236,7 @@ export function DocsPanel() {
           <Icon name="x" size={12} />
         </button>
       </div>
-      <Apropos onPick={pick} />
+      {packages && <Apropos onPick={pick} />}
       {coaltonLoaded && (
         <select
           className="coalton-pages"

@@ -31,7 +31,8 @@ import { reindentForm } from "./editor/indent";
 import { renameAtCursor } from "./editor/rename";
 import { structuralCommands } from "./editor/structural";
 import { toggleRightWindow, toggleSidebar, useSettings } from "./settings";
-import { activeDebugger, get, set } from "./store";
+import { activeDebugger, get, hasFeature, set } from "./store";
+import type { Feature } from "./language";
 import { toggleBreakpoint } from "./editor/breakpoints";
 import { displayKey, keyParts, modClick, platform, TEST_KEY } from "./os";
 
@@ -54,6 +55,8 @@ type Base = {
   linuxNote?: string;
   /** The editor built-in this window shortcut deliberately replaces. */
   overrides?: string;
+  /** What the project's language needs for the binding to act and to show in help. */
+  feature?: Feature;
 };
 
 export type Binding =
@@ -92,7 +95,7 @@ export const bindings: Binding[] = [
   { id: "doc-tip", label: "Show the symbol's documentation in a popup", category: "Lisp", vim: "K", note: "Escape closes it", scope: "editor", run: (v) => showDocTip(v) },
   { id: "describe", label: "Describe the symbol in full", category: "Lisp", key: "Mod-d", emacs: "C-c C-d d", scope: "editor", run: describeSymbol },
   { id: "docs", label: "Show the symbol's documentation and its page in the standard", category: "Lisp", key: "Mod-Shift-d", vim: ",h", emacs: "C-c C-d h", scope: "editor", run: documentSymbol },
-  { id: "inspect", label: "Inspect the symbol or selection", category: "Lisp", key: "Mod-i", vim: ",i", emacs: "C-c I", scope: "editor", run: inspectAtCursor },
+  { id: "inspect", feature: "inspector", label: "Inspect the symbol or selection", category: "Lisp", key: "Mod-i", vim: ",i", emacs: "C-c I", scope: "editor", run: inspectAtCursor },
   { id: "interrupt", label: "Interrupt the evaluation", category: "Lisp", emacs: "C-c C-b", scope: "window", run: () => void actions.interrupt() },
   { id: "definition", label: "Go to definition", category: "Navigation", key: "F12", vim: "gd", emacs: "M-.", scope: "editor", run: goToDefinition },
   { id: "references", label: "Find references", category: "Navigation", key: "Shift-F12", vim: "gr", emacs: "C-c C-w c", scope: "editor", run: findReferencesAtCursor },
@@ -101,7 +104,7 @@ export const bindings: Binding[] = [
   { id: "files", label: "Go to file", category: "Navigation", key: "Mod-p", scope: "window", run: () => get().status.project && set({ palette: "files" }) },
   { id: "symbols", label: "Go to definition in file", category: "Navigation", key: "Mod-Shift-o", scope: "window", run: () => get().activeTab && set({ palette: "symbols" }) },
   { id: "search", label: "Search in project", category: "Navigation", key: "Mod-Shift-f", scope: "window", run: () => get().status.project && actions.showSidebar("search") },
-  { id: "rename", label: "Rename the symbol", category: "Editing", key: "F2", vim: ",r", note: "a local in its form, a global across the project", scope: "editor", run: renameAtCursor },
+  { id: "rename", feature: "rename", label: "Rename the symbol", category: "Editing", key: "F2", vim: ",r", note: "a local in its form, a global across the project", scope: "editor", run: renameAtCursor },
   { id: "reindent", label: "Reindent the top-level form", category: "Editing", key: "Mod-Alt-l", linux: "Mod-Shift-i", note: "Vim: =aF, or == for a line", scope: "editor", run: (v) => reindentForm(v) },
   { id: "save", label: "Save", category: "Editing", key: "Mod-s", vim: ":w", scope: "editor", run: save },
   { id: "split", label: "Split the editor, or go to the other pane", category: "Window", key: "Mod-\\", scope: "window", run: () => actions.splitEditor() },
@@ -122,9 +125,9 @@ export const bindings: Binding[] = [
   { id: "new", label: "New project", category: "Project", key: "Mod-Shift-n", note: "or File ▸ New Project…", scope: "window", when: () => !inTauri, run: () => set({ newProject: true }) },
   { id: "repl", label: "Switch to the REPL, or back to the editor", category: "Window", key: "Mod-j", emacs: "C-c C-z", scope: "window", run: () => void toggleRepl() },
   { id: "assistant", label: "Toggle the assistant", category: "Window", key: "Mod-l", scope: "window", run: () => toggleRight("assistant") },
-  { id: "inspector", label: "Toggle the inspector", category: "Window", key: "Mod-Alt-i", scope: "window", run: () => toggleRight("inspector") },
+  { id: "inspector", feature: "inspector", label: "Toggle the inspector", category: "Window", key: "Mod-Alt-i", scope: "window", run: () => toggleRight("inspector") },
   { id: "docs-panel", label: "Toggle the documentation panel", category: "Window", scope: "window", run: () => toggleRight("docs") },
-  { id: "learn-panel", label: "Toggle Learn Lisp", category: "Window", note: `in the panel, ${displayKey("Mod-[")} and ${displayKey("Mod-]")} move between lessons`, scope: "window", run: () => toggleRight("learn") },
+  { id: "learn-panel", feature: "learn", label: "Toggle Learn Lisp", category: "Window", note: `in the panel, ${displayKey("Mod-[")} and ${displayKey("Mod-]")} move between lessons`, scope: "window", run: () => toggleRight("learn") },
   { id: "md-preview", label: "Show a Markdown file rendered, or as text", category: "Window", key: "Mod-Shift-v", scope: "window", when: () => isMarkdown(get().activeTab), run: () => actions.togglePreview(get().activeTab!) },
   { id: "wrap", label: "Wrap long lines, or stop wrapping them", category: "Window", key: "Alt-z", scope: "window", run: () => useSettings.setState((s) => ({ wordWrap: !s.wordWrap })) },
   { id: "bigger", label: "Increase the font size", category: "Window", key: "Mod-=", scope: "window", run: () => useSettings.setState((s) => ({ fontSize: s.fontSize + 1 })) },
@@ -137,24 +140,37 @@ export const bindings: Binding[] = [
   { id: "repl-clear", label: "Clear the REPL", category: "REPL", key: "Mod-k", note: "or ⌃L", linuxNote: "Ctrl+L opens the assistant", scope: "elsewhere" },
   { id: "repl-search", label: "Search earlier input", category: "REPL", key: "Ctrl-r", note: `${displayKey("Ctrl-r")} again for older matches`, scope: "elsewhere" },
   { id: "repl-use-result", label: "Use a result in the input", category: "REPL", note: `click it; ${modClick()} inspects it`, scope: "elsewhere" },
-  { id: "breakpoint", label: "Toggle a breakpoint on the line", category: "Debugger", key: "Mod-F8", vim: ",b", note: "or click the gutter", scope: "editor", run: (v) => toggleBreakpoint(v) },
-  { id: "step-into", label: "Step into the next form", category: "Debugger", key: "F7", note: "s in the debugger, as in SLIME", scope: "window", when: stepping, run: () => actions.stepActive("into") },
-  { id: "step-over", label: "Step over the next form", category: "Debugger", key: "F8", note: "x in the debugger; otherwise F8 goes to the next problem", overrides: "nextDiagnostic", scope: "window", when: stepping, run: () => actions.stepActive("over") },
-  { id: "step-out", label: "Step out of the function", category: "Debugger", key: "Shift-F8", note: "o in the debugger", scope: "window", when: stepping, run: () => actions.stepActive("out") },
-  { id: "step-continue", label: "Stop stepping and run on", category: "Debugger", key: "F9", note: "c in the debugger", scope: "window", when: stepping, run: () => actions.stepActive("continue") },
-  { id: "test", label: "Run the project's tests", category: "Tools", key: TEST_KEY.mac, linux: TEST_KEY.linux, note: "the last system tested, or the first", overrides: "undoSelection", scope: "window", run: () => void testProject() },
+  { id: "breakpoint", feature: "restarts", label: "Toggle a breakpoint on the line", category: "Debugger", key: "Mod-F8", vim: ",b", note: "or click the gutter", scope: "editor", run: (v) => toggleBreakpoint(v) },
+  { id: "step-into", feature: "restarts", label: "Step into the next form", category: "Debugger", key: "F7", note: "s in the debugger, as in SLIME", scope: "window", when: stepping, run: () => actions.stepActive("into") },
+  { id: "step-over", feature: "restarts", label: "Step over the next form", category: "Debugger", key: "F8", note: "x in the debugger; otherwise F8 goes to the next problem", overrides: "nextDiagnostic", scope: "window", when: stepping, run: () => actions.stepActive("over") },
+  { id: "step-out", feature: "restarts", label: "Step out of the function", category: "Debugger", key: "Shift-F8", note: "o in the debugger", scope: "window", when: stepping, run: () => actions.stepActive("out") },
+  { id: "step-continue", feature: "restarts", label: "Stop stepping and run on", category: "Debugger", key: "F9", note: "c in the debugger", scope: "window", when: stepping, run: () => actions.stepActive("continue") },
+  { id: "test", feature: "tests", label: "Run the project's tests", category: "Tools", key: TEST_KEY.mac, linux: TEST_KEY.linux, note: "the last system tested, or the first", overrides: "undoSelection", scope: "window", run: () => void testProject() },
   { id: "diff", label: "Show the file's changes since the last commit", category: "Tools", vim: ",g", note: "or click a change marker in the gutter", scope: "editor", run: (v) => {
     const path = viewPath.get(v);
     if (path) actions.toggleDiff(path);
     return !!path;
   } },
-  { id: "trace", label: "Trace the function, or stop tracing it", category: "Tools", key: "Mod-Alt-t", linux: "Mod-Alt-Shift-t", vim: ",t", emacs: "C-c M-t", note: "calls show in the Trace panel", scope: "editor", run: toggleTraceAtCursor },
-  { id: "profile", label: "Profile the form", category: "Tools", key: "Mod-Alt-p", vim: ",p", note: "the selection, or the top-level form", scope: "editor", run: profileAtCursor },
-  { id: "profile-all", label: "Start or stop profiling every thread", category: "Tools", scope: "window", run: () => void (get().profiling === "all" ? actions.stopProfiling() : actions.startProfiling()) },
-  { id: "disassemble", label: "Disassemble the function", category: "Tools", vim: ",d", emacs: "C-c M-d", note: "⌥⌘D is the system's Dock shortcut", linuxNote: "", scope: "editor", run: disassembleAtCursor },
+  { id: "trace", feature: "trace", label: "Trace the function, or stop tracing it", category: "Tools", key: "Mod-Alt-t", linux: "Mod-Alt-Shift-t", vim: ",t", emacs: "C-c M-t", note: "calls show in the Trace panel", scope: "editor", run: toggleTraceAtCursor },
+  { id: "profile", feature: "profile", label: "Profile the form", category: "Tools", key: "Mod-Alt-p", vim: ",p", note: "the selection, or the top-level form", scope: "editor", run: profileAtCursor },
+  { id: "profile-all", feature: "profile", label: "Start or stop profiling every thread", category: "Tools", scope: "window", run: () => void (get().profiling === "all" ? actions.stopProfiling() : actions.startProfiling()) },
+  { id: "disassemble", feature: "disassemble", label: "Disassemble the function", category: "Tools", vim: ",d", emacs: "C-c M-d", note: "⌥⌘D is the system's Dock shortcut", linuxNote: "", scope: "editor", run: disassembleAtCursor },
   { id: "restart", label: "Invoke a restart by number", category: "Debugger", key: "0-9", scope: "elsewhere" },
   { id: "abort", label: "Abort to top level", category: "Debugger", key: "q", scope: "elsewhere" },
 ];
+
+// A key whose feature the project's language lacks does nothing; an editor key falls through to the editor.
+for (const b of bindings) {
+  const feature = b.feature;
+  if (!feature || b.scope === "elsewhere") continue;
+  if (b.scope === "editor") {
+    const run = b.run;
+    b.run = (v) => hasFeature(feature) && run(v);
+  } else {
+    const run = b.run;
+    b.run = () => void (hasFeature(feature) && run());
+  }
+}
 
 /** The binding's key on this platform. */
 export function keyOf(b: Pick<Base, "key" | "linux">): string | undefined {

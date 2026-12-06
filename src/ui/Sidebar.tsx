@@ -5,7 +5,7 @@ import type { DirEntry } from "../protocol/DirEntry";
 import type { GitState } from "../protocol/GitState";
 import type { SystemInfo } from "../protocol/SystemInfo";
 import { DependencyPicker } from "./Dependencies";
-import { set, useStore } from "../store";
+import { hasFeature, set, useStore } from "../store";
 import { revealInFinder } from "../platform";
 import { Icon } from "./Icon";
 import { PackagesPanel } from "./Packages";
@@ -250,7 +250,9 @@ function managerLabel(m: DepManager) {
 export function Sidebar() {
   const project = useStore((s) => s.status.project);
   const systems = useStore((s) => s.systems);
-  const sidebar = useStore((s) => s.sidebar);
+  const dependencies = useStore((s) => hasFeature("dependencies", s));
+  const hasSystems = useStore((s) => hasFeature("systems", s));
+  const sidebar = useStore((s) => (s.sidebar === "packages" && !hasFeature("dependencies", s) ? "files" : s.sidebar));
   const [adding, setAdding] = useState<SystemInfo | null>(null);
   const sidebarWidth = useSettings((s) => s.sidebarWidth);
   if (!project) return <aside className="sidebar" />;
@@ -276,80 +278,84 @@ export function Sidebar() {
         <button className={sidebar === "search" ? "on" : ""} title={`Search project (${shortcut("search")})`} onClick={() => set({ sidebar: "search" })}>
           Search
         </button>
-        <button className={sidebar === "packages" ? "on" : ""} title="Dependencies of the project's systems" onClick={() => set({ sidebar: "packages" })}>
-          Packages
-        </button>
+        {dependencies && (
+          <button className={sidebar === "packages" ? "on" : ""} title="Dependencies of the project's systems" onClick={() => set({ sidebar: "packages" })}>
+            Packages
+          </button>
+        )}
       </div>
       {sidebar === "files" ? <FileTree root={project.root} /> : sidebar === "search" ? <SearchPanel /> : <PackagesPanel />}
-      <div className="section" style={{ maxHeight: "45%", borderTop: "1px solid var(--border)" }}>
-        <div className="section-header">
-          <span className="grow">Systems</span>
-          {canInstall && (
-            <button className="icon-btn" title="Install dependencies" onClick={actions.installDeps}>
-              <Icon name="download" size={12} />
+      {hasSystems && (
+        <div className="section" style={{ maxHeight: "45%", borderTop: "1px solid var(--border)" }}>
+          <div className="section-header">
+            <span className="grow">Systems</span>
+            {canInstall && (
+              <button className="icon-btn" title="Install dependencies" onClick={actions.installDeps}>
+                <Icon name="download" size={12} />
+              </button>
+            )}
+            {canUpdate && (
+              <button className="icon-btn" title="Update dependencies to their latest releases" onClick={actions.updateDeps}>
+                <Icon name="upgrade" size={12} />
+              </button>
+            )}
+            <button className="icon-btn" title="Rescan systems" onClick={actions.refreshSystems}>
+              <Icon name="refresh" size={12} />
             </button>
-          )}
-          {canUpdate && (
-            <button className="icon-btn" title="Update dependencies to their latest releases" onClick={actions.updateDeps}>
-              <Icon name="upgrade" size={12} />
-            </button>
-          )}
-          <button className="icon-btn" title="Rescan systems" onClick={actions.refreshSystems}>
-            <Icon name="refresh" size={12} />
-          </button>
-        </div>
-        <div className="managers">
-          {project.managers.map((m) => (
-            <span className="chip" key={m.kind} title={managerDetail(m)}>
-              {managerLabel(m)}
-            </span>
-          ))}
-        </div>
-        <div className="section-body">
-          {systems.length === 0 && <div className="tree-row" style={{ color: "var(--text-faint)" }}>No .asd systems found</div>}
-          {systems.map((s) => (
-            <div className="system" key={s.name}>
-              <div className="name">
-                {s.loaded && <span className="loaded-dot" title="Loaded" />}
-                {s.name}
-              </div>
-              {s.description && s.description !== s.name && <div className="meta">{s.description}</div>}
-              <div className="deps" aria-label={`${s.name} depends on`}>
-                {s.dependsOn.map((d) => (
-                  <span className="dep" key={d}>
-                    {d}
-                    <button title={`Remove ${d} from ${s.name}'s dependencies`} onClick={() => actions.removeDependency(s, d)}>
-                      <Icon name="x" size={8} />
-                    </button>
-                  </span>
-                ))}
-                <button className="dep add" title={`Add a dependency to ${s.name}`} onClick={() => setAdding(s)}>
-                  <Icon name="plus" size={9} /> Add dependency…
-                </button>
-              </div>
-              <div className="actions">
-                {s.entryPoint && (
-                  <button className="btn" title={`Load ${s.name} and call ${s.entryPoint} in the REPL`} onClick={() => actions.runSystem(s)}>
-                    <Icon name="play" size={11} /> Run
+          </div>
+          <div className="managers">
+            {project.managers.map((m) => (
+              <span className="chip" key={m.kind} title={managerDetail(m)}>
+                {managerLabel(m)}
+              </span>
+            ))}
+          </div>
+          <div className="section-body">
+            {systems.length === 0 && <div className="tree-row" style={{ color: "var(--text-faint)" }}>No .asd systems found</div>}
+            {systems.map((s) => (
+              <div className="system" key={s.name}>
+                <div className="name">
+                  {s.loaded && <span className="loaded-dot" title="Loaded" />}
+                  {s.name}
+                </div>
+                {s.description && s.description !== s.name && <div className="meta">{s.description}</div>}
+                <div className="deps" aria-label={`${s.name} depends on`}>
+                  {s.dependsOn.map((d) => (
+                    <span className="dep" key={d}>
+                      {d}
+                      <button title={`Remove ${d} from ${s.name}'s dependencies`} onClick={() => actions.removeDependency(s, d)}>
+                        <Icon name="x" size={8} />
+                      </button>
+                    </span>
+                  ))}
+                  <button className="dep add" title={`Add a dependency to ${s.name}`} onClick={() => setAdding(s)}>
+                    <Icon name="plus" size={9} /> Add dependency…
                   </button>
-                )}
-                <button className="btn" onClick={() => actions.loadSystem(s.name).then(() => setTimeout(actions.refreshSystems, 500))}>
-                  <Icon name="download" size={11} /> Load
-                </button>
-                <button className="btn" onClick={() => actions.testSystem(s.name)}>
-                  <Icon name="check" size={11} /> Test
-                </button>
-                <button className="btn" onClick={() => actions.buildSystem(s.name)}>
-                  <Icon name="hammer" size={11} /> Build
-                </button>
-                <button className="btn" onClick={() => actions.openFile(s.file)} title={s.file}>
-                  Open .asd
-                </button>
+                </div>
+                <div className="actions">
+                  {s.entryPoint && (
+                    <button className="btn" title={`Load ${s.name} and call ${s.entryPoint} in the REPL`} onClick={() => actions.runSystem(s)}>
+                      <Icon name="play" size={11} /> Run
+                    </button>
+                  )}
+                  <button className="btn" onClick={() => actions.loadSystem(s.name).then(() => setTimeout(actions.refreshSystems, 500))}>
+                    <Icon name="download" size={11} /> Load
+                  </button>
+                  <button className="btn" onClick={() => actions.testSystem(s.name)}>
+                    <Icon name="check" size={11} /> Test
+                  </button>
+                  <button className="btn" onClick={() => actions.buildSystem(s.name)}>
+                    <Icon name="hammer" size={11} /> Build
+                  </button>
+                  <button className="btn" onClick={() => actions.openFile(s.file)} title={s.file}>
+                    Open .asd
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       {adding && <DependencyPicker system={adding} onClose={() => setAdding(null)} />}
     </aside>
   );

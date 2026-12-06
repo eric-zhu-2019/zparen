@@ -55,6 +55,10 @@ async fn chez_answers_each_request_of_the_swank_subset() {
     std::fs::write(&file, ";; shapes\n(define (square x)\n  (* x x))\n").unwrap();
     run(c, Op::LoadFile { path: file.display().to_string() }).await;
     assert_eq!(run(c, eval("(square 4)")).await, Reply::Evaluated { output: String::new(), value: "16".into() });
+    std::fs::write(&file, ";; shapes\n(define (square x)\n  (* x x x))\n").unwrap();
+    let compiled = run(c, Op::CompileFile { path: file.display().to_string(), load: true }).await;
+    assert!(matches!(compiled, Reply::Compiled { success: true, .. }), "{compiled:?}");
+    assert_eq!(run(c, eval("(square 2)")).await, Reply::Evaluated { output: String::new(), value: "8".into() }, "compiling a file loads it");
 
     let compiled = run(
         c,

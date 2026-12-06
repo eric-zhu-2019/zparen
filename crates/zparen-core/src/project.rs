@@ -89,6 +89,8 @@ pub enum NewLanguage {
     Lisp,
     /// Coalton, a statically typed language inside Common Lisp.
     Coalton,
+    /// Chez Scheme: a program and an R6RS library beside it, with no dependency manager.
+    Chez,
 }
 
 const VENDOR_DIRS: [&str; 4] = ["vendor", "lib", "third_party", "deps"];
@@ -306,6 +308,7 @@ fn main_file(language: NewLanguage) -> &'static str {
     match language {
         NewLanguage::Lisp => "src/main.lisp",
         NewLanguage::Coalton => "src/main.ct",
+        NewLanguage::Chez => "main.ss",
     }
 }
 
@@ -320,6 +323,9 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     if !valid_name(name) {
         return Err(std::io::Error::other("project names use lowercase letters, digits and dashes"));
     }
+    if language == NewLanguage::Chez {
+        return create_chez(parent, name);
+    }
     if language == NewLanguage::Coalton && deps != NewDeps::Ocicl {
         return Err(std::io::Error::other(COALTON_NEEDS_OCICL));
     }
@@ -333,6 +339,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     // Coalton's own file type, .ct, is Lisp syntax that coalton-asdf compiles with Coalton's reader.
     let (asdf_extensions, depends, uses, main_kind) = match language {
         NewLanguage::Lisp => ("", "", "#:cl", ":file"),
+        NewLanguage::Chez => unreachable!("create_chez makes Chez projects"),
         // coalton-asdf ships inside the coalton release, so a manager that fetches by
         // release, as ocicl does, finds it only once coalton is there.
         NewLanguage::Coalton => ("  :defsystem-depends-on (\"coalton\" \"coalton-asdf\")\n", "\"coalton\"", "#:coalton #:coalton-prelude", ":ct-file"),
@@ -379,6 +386,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
   (write-line (greet "world")))
 "#
                 ),
+                NewLanguage::Chez => unreachable!("create_chez makes Chez projects"),
                 NewLanguage::Coalton => format!(
                     r#"(in-package #:{name})
 
@@ -419,6 +427,39 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     for (path, body) in files {
         std::fs::write(root.join(path), body)?;
     }
+    Ok(root)
+}
+
+/// Creates a Chez Scheme project: `main.ss`, which imports the library in `NAME.sls`.
+/// Chez finds the library from the project folder, in the terminal and in ZParen alike.
+fn create_chez(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let root = parent.join(name);
+    if root.exists() {
+        return Err(std::io::Error::other(format!("{} already exists", root.display())));
+    }
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(
+        root.join(format!("{name}.sls")),
+        format!(
+            r#"(library ({name})
+  (export greet)
+  (import (rnrs))
+
+  (define (greet name)
+    (string-append "Hello, " name "!")))
+"#
+        ),
+    )?;
+    std::fs::write(
+        root.join(main_file(NewLanguage::Chez)),
+        format!(
+            r#"(import (rnrs) ({name}))
+
+(display (greet "world"))
+(newline)
+"#
+        ),
+    )?;
     Ok(root)
 }
 
@@ -535,6 +576,24 @@ mod tests {
         assert!(read("src/main.ct").contains("(coalton-toplevel\n  (declare greet (String -> String))"));
         assert!(read("src/package.lisp").contains("(:use #:coalton #:coalton-prelude)"));
         assert!(read("tests/main.lisp").contains("(co-zen:greet \"Lisp\")"), "tests call the Coalton function from Lisp");
+    }
+
+    #[test]
+    fn a_chez_project_is_a_program_and_a_library_that_chez_runs() {
+        let parent = tmp("create-chez");
+        // Chez has no dependency manager, so the choice of one is not checked.
+        let root = create(&parent, "chez-zen", NewDeps::Ocicl, NewLanguage::Chez).unwrap();
+        assert_eq!(Project::detect(&root).language, ProjectLanguage::Chez);
+        assert!(!root.join("chez-zen.asd").exists() && !root.join("src").exists());
+        assert!(create(&parent, "chez-zen", NewDeps::Quicklisp, NewLanguage::Chez).is_err(), "an existing folder is left alone");
+        let chez = crate::session::find_chez();
+        if !chez.is_file() {
+            eprintln!("skipped running main.ss: Chez Scheme is not installed");
+            return;
+        }
+        let out = std::process::Command::new(chez).args(["--script", "main.ss"]).current_dir(&root).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
     }
 
     #[test]

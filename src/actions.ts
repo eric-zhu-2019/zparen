@@ -32,8 +32,10 @@ import {
   appendTranscript,
   emptyPanes,
   get,
+  hasFeature,
   settlePanes,
   set,
+  lispVersionLabel,
   threadKey,
   withItem,
   withoutTab,
@@ -82,7 +84,7 @@ const lispString = (s: string) => `"${s.replace(/[\\"]/g, "\\$&")}"`;
 /** Sends a file's breakpoints to Lisp, which installs them on the code compiled from it. */
 export async function syncBreakpoints(path: string) {
   const list = get().breakpoints[path];
-  if (!list || get().status.session.state !== "ready") return;
+  if (!list || get().status.session.state !== "ready" || !hasFeature("restarts")) return;
   const tab = get().tabs.find((t) => t.path === path);
   const label = (b: { from: number; to: number }) => {
     const text = (tab?.text.slice(b.from, b.to) ?? "").replace(/\s+/g, " ");
@@ -121,6 +123,7 @@ export async function restartSession() {
 }
 
 export async function refreshPackages() {
+  if (!hasFeature("packages")) return set({ packages: [] });
   const r = await lisp({ op: "listPackages" });
   if (r.kind === "names") set({ packages: r.items });
 }
@@ -254,12 +257,15 @@ export async function requestOpenProject(root?: string) {
   await openProject(dir);
 }
 
+/** The file a new project opens on, as `project::create` writes it. */
+const MAIN_FILE: Record<NewLanguage, string> = { lisp: "src/main.lisp", coalton: "src/main.ct", chez: "main.ss" };
+
 /** Creates and opens a project; false when the user chose to stay in the open one. */
 export async function newProject(parent: string, name: string, deps: NewDeps = "quicklisp", language: NewLanguage = "lisp") {
   if (!(await leaveProject())) return false;
   const r = await request({ type: "newProject", parent, name, deps, language });
   if (r.type !== "project") return false;
-  await adoptNewProject(r.project.root, `src/main.${language === "coalton" ? "ct" : "lisp"}`);
+  await adoptNewProject(r.project.root, MAIN_FILE[language]);
   return true;
 }
 
@@ -281,6 +287,7 @@ export async function closeProject() {
 }
 
 export async function refreshSystems() {
+  if (!hasFeature("systems")) return set({ systems: [], deps: [] });
   const r = await request({ type: "projectSystems" });
   if (r.type !== "systems") return;
   set({ systems: r.systems });
@@ -478,7 +485,7 @@ export async function updateDeps() {
 export const imageSystems = () => get().systems.map((s) => s.name).filter((n) => !/\/tests?$|-tests?$/.test(n));
 
 export async function refreshImage() {
-  if (!get().status.project) return set({ image: undefined });
+  if (!get().status.project || !hasFeature("image")) return set({ image: undefined });
   const r = await backend.request({ type: "image" }).catch(() => null);
   if (r?.type === "image") set({ image: r.image });
 }
@@ -860,7 +867,7 @@ export function trackLoadedFiles() {
 
 async function recordLoadedFiles() {
   const root = get().status.project?.root;
-  if (!root || get().status.session.state !== "ready") return;
+  if (!root || get().status.session.state !== "ready" || !hasFeature("systems")) return;
   // Which systems are loaded changes too, and a changed .asd of a loaded one asks for a load.
   void refreshSystems();
   const r = await backend.request({ type: "lisp", op: { op: "eval", form: `(zparen::loaded-source-files ${lispString(root)})`, package: "COMMON-LISP-USER" } }).catch(() => null);
@@ -1188,6 +1195,7 @@ export const codeChanged = () => set((s) => ({ codeVersion: s.codeVersion + 1 })
 
 /** The open debugger in plain words, or null when Lisp cannot say. */
 export async function debuggerSummary(dbg: Debugger): Promise<Summary | null> {
+  if (!hasFeature("restarts")) return null;
   const r = await lisp({ op: "debuggerSummary", thread: dbg.thread, root: get().status.project?.root ?? null }).catch(() => null);
   return r?.kind === "text" ? parseSummary(r.text) : null;
 }
@@ -1326,7 +1334,7 @@ export async function copyDiagnostics() {
     .map((t) => (t.kind === "condition" ? `${t.type}: ${t.condition}` : t.kind === "notice" ? t.text : ""));
   const text = [
     "ZParen diagnostics",
-    `Lisp: ${session.state === "ready" ? `SBCL ${session.version}` : session.state === "failed" ? `failed to start: ${session.message}` : session.state === "exited" ? `exited: ${session.message}` : session.state}`,
+    `Lisp: ${session.state === "ready" ? lispVersionLabel(session.version) : session.state === "failed" ? `failed to start: ${session.message}` : session.state === "exited" ? `exited: ${session.message}` : session.state}`,
     `Project: ${s.status.project ? `${s.status.project.name} (${s.status.project.managers.map((m) => m.kind).join(", ") || "no dependency manager"})` : "none"}`,
     `System: ${navigator.userAgent}`,
     "",

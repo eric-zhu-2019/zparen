@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import * as actions from "../actions";
 import { updateSettings, useSettings } from "../settings";
 import { definitions } from "../lisp/tree";
-import { languageFor } from "../language";
-import { get, set, useStore } from "../store";
+import { type Feature, languageFor } from "../language";
+import { get, hasFeature, set, useStore } from "../store";
 import { openProjectFlow } from "./Chrome";
 import { openTour } from "../tour";
 import { continueCourse, findCourse, openCourse, refreshCourse, useLearn } from "../learn/learn";
@@ -14,7 +14,7 @@ import { activeEditor } from "../editor/commands";
 import { reloadPlugins, runPluginCommand, usePlugins } from "../plugins";
 import { isMarkdown } from "./MarkdownPreview";
 
-export type Command = { id: string; label: string; keys?: string; run: () => void };
+export type Command = { id: string; label: string; keys?: string; run: () => void; feature?: Feature };
 
 const SMALL_WORDS = new Set(["a", "an", "at", "the", "of", "to", "in"]);
 
@@ -30,13 +30,13 @@ export function commands(openNew: () => void): Command[] {
     { id: `build:${sys.name}`, label: `Build Executable: ${sys.name}`, run: () => actions.buildSystem(sys.name) },
   ]);
   const settings = useSettings.getState();
-  return [
+  const all: Command[] = [
     { id: "open", label: "Open Project…", keys: shortcut("open"), run: () => openProjectFlow() },
     { id: "new", label: "New Project…", keys: shortcut("new"), run: openNew },
     { id: "files", label: "Go to File…", keys: shortcut("files"), run: () => set({ palette: "files" }) },
     ...(tab ? [{ id: "symbols", label: "Go to Definition in File…", keys: shortcut("symbols"), run: () => set({ palette: "symbols" }) }] : []),
     { id: "search", label: "Search in Project", keys: shortcut("search"), run: () => actions.showSidebar("search") },
-    { id: "packages", label: "Show Packages", run: () => actions.showSidebar("packages") },
+    { id: "packages", label: "Show Packages", run: () => actions.showSidebar("packages"), feature: "dependencies" },
     { id: "sidebar", label: settings.sidebarHidden ? "Show Sidebar" : "Hide Sidebar", keys: shortcut("sidebar"), run: () => updateSettings({ sidebarHidden: !settings.sidebarHidden }) },
     ...(isMarkdown(get().activeTab) ? [{ id: "md-preview", label: "Toggle Markdown Preview", keys: shortcut("md-preview"), run: () => actions.togglePreview(get().activeTab!) }] : []),
     { id: "wrap", label: "Toggle Word Wrap", keys: shortcut("wrap"), run: () => updateSettings({ wordWrap: !useSettings.getState().wordWrap }) },
@@ -88,23 +88,23 @@ export function commands(openNew: () => void): Command[] {
     { id: "diagnostics", label: "Copy Diagnostics for a Report", run: actions.copyDiagnostics },
     { id: "interrupt", label: "Interrupt Lisp", keys: shortcut("repl-interrupt"), run: actions.interrupt },
     { id: "clear", label: "Clear REPL", keys: shortcut("repl-clear"), run: actions.clearRepl },
-    { id: "new-repl", label: "New REPL in Its Own Thread", run: actions.newRepl },
-    { id: "inspector", label: "Toggle Inspector", keys: shortcut("inspector"), run: () => set({ right: get().right === "inspector" ? null : "inspector" }) },
+    { id: "new-repl", label: "New REPL in Its Own Thread", run: actions.newRepl, feature: "threads" },
+    { id: "inspector", label: "Toggle Inspector", keys: shortcut("inspector"), run: () => set({ right: get().right === "inspector" ? null : "inspector" }), feature: "inspector" },
     { id: "docs", label: "Toggle Documentation", run: () => set({ right: get().right === "docs" ? null : "docs" }) },
-    { id: "learn", label: "Toggle Learn Lisp", run: () => set({ right: get().right === "learn" ? null : "learn" }) },
-    { id: "learn-continue", label: "Continue Lisp Course", run: () => void continueOrOpenCourse() },
-    { id: "learn-new", label: "New Lisp Course Project…", run: () => set({ newProject: "course" }) },
+    { id: "learn", label: "Toggle Learn Lisp", run: () => set({ right: get().right === "learn" ? null : "learn" }), feature: "learn" },
+    { id: "learn-continue", label: "Continue Lisp Course", run: () => void continueOrOpenCourse(), feature: "learn" },
+    { id: "learn-new", label: "New Lisp Course Project…", run: () => set({ newProject: "course" }), feature: "learn" },
     { id: "assistant", label: "Toggle AI Assistant", keys: shortcut("assistant"), run: () => set({ right: get().right === "assistant" ? null : "assistant" }) },
     ...(s.right && s.panelRoom
       ? [{ id: "panel-window", label: settings.rightWindow ? "Move the Panel Back into the Main Window" : "Move the Panel to Its Own Window", run: () => updateSettings({ rightWindow: !settings.rightWindow }) }]
       : []),
-    { id: "trace", label: "Show Traced Calls", run: () => set({ bottom: "trace" }) },
-    ...(s.traces.specs.length ? [{ id: "untrace", label: "Untrace All Functions", run: actions.untraceAll }] : []),
+    { id: "trace", label: "Show Traced Calls", run: () => set({ bottom: "trace" }), feature: "trace" },
+    ...(s.traces.specs.length ? [{ id: "untrace", label: "Untrace All Functions", run: actions.untraceAll, feature: "trace" as const }] : []),
     s.profiling === "all"
-      ? { id: "profile", label: "Stop Profiling and Report", run: actions.stopProfiling }
-      : { id: "profile", label: "Start Profiling Every Thread", run: actions.startProfiling },
-    { id: "rescan", label: "Rescan Systems", run: actions.refreshSystems },
-    { id: "deps", label: "Install Dependencies", run: actions.installDeps },
+      ? { id: "profile", label: "Stop Profiling and Report", run: actions.stopProfiling, feature: "profile" }
+      : { id: "profile", label: "Start Profiling Every Thread", run: actions.startProfiling, feature: "profile" },
+    { id: "rescan", label: "Rescan Systems", run: actions.refreshSystems, feature: "systems" },
+    { id: "deps", label: "Install Dependencies", run: actions.installDeps, feature: "dependencies" },
     ...systems,
     { id: "vim", label: `${settings.vim ? "Disable" : "Enable"} Vim Keybindings`, run: () => updateSettings({ vim: !settings.vim }) },
     { id: "emacs", label: `${settings.emacs ? "Disable" : "Enable"} Emacs Key Sequences`, run: () => updateSettings({ emacs: !settings.emacs }) },
@@ -121,6 +121,7 @@ export function commands(openNew: () => void): Command[] {
     { id: "bigger", label: "Increase Font Size", keys: displayKey("Mod-+"), run: () => updateSettings({ fontSize: settings.fontSize + 1 }) },
     { id: "smaller", label: "Decrease Font Size", keys: shortcut("smaller"), run: () => updateSettings({ fontSize: Math.max(9, settings.fontSize - 1) }) },
   ];
+  return all.filter((c) => !c.feature || hasFeature(c.feature));
 }
 
 export function fuzzyScore(query: string, text: string): number | null {

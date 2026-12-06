@@ -4,6 +4,17 @@ import { COMMON_LISP, RACKET, SCHEME, type Syntax } from "./lisp/syntax";
 
 export type LanguageId = "common-lisp" | "coalton" | "chez" | "racket";
 
+/** What a language's projects can do beyond the REPL, editor, debugger and docs that every language has. */
+const FEATURES = [
+  "packages", "systems", "dependencies", "hyperspec", "threads",
+  "restarts", "inspector", "trace", "profile", "disassemble",
+  "macrostep", "tests", "image", "rename", "learn", "plugins",
+] as const;
+export type Feature = (typeof FEATURES)[number];
+
+const EVERY: ReadonlySet<Feature> = new Set(FEATURES);
+const NONE: ReadonlySet<Feature> = new Set();
+
 export type Language = {
   id: LanguageId;
   name: string;
@@ -12,13 +23,14 @@ export type Language = {
   /** Names a Markdown code fence gives the language, lower case. */
   fences: readonly string[];
   syntax: Syntax;
+  features: ReadonlySet<Feature>;
 };
 
 export const LANGUAGES: Record<LanguageId, Language> = {
-  "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"], syntax: COMMON_LISP },
-  coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"], syntax: COMMON_LISP },
-  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: SCHEME },
-  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: RACKET },
+  "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"], syntax: COMMON_LISP, features: EVERY },
+  coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"], syntax: COMMON_LISP, features: EVERY },
+  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: SCHEME, features: NONE },
+  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: RACKET, features: NONE },
 };
 
 const byExtension = new Map(Object.values(LANGUAGES).flatMap((l) => l.extensions.map((e) => [e, l] as const)));

@@ -510,7 +510,7 @@ interface Syntax {
 type Feature =
 	| "packages" | "systems" | "dependencies" | "hyperspec" | "threads"
 	| "restarts" | "inspector" | "trace" | "profile" | "disassemble"
-	| "macrostep" | "tests" | "image" | "rename" | "learn";
+	| "macrostep" | "tests" | "image" | "rename" | "learn" | "plugins";
 ```
 
 Common Lisp and Coalton have every feature. Chez and Racket have none of these features. Their REPL, completion, argument lists, describe, macroexpand, and debugger frames work without a feature flag, because every language has them.
@@ -533,6 +533,7 @@ The Scheme servers read and write Swank messages, a 6-digit hex byte length foll
 | `swank-repl:listener-eval` | `ReplEval` | yes | yes |
 | `swank:eval-and-grab-output` | `Eval` | yes | yes |
 | `swank:compile-string-for-emacs` | `CompileForm` | yes, as eval | yes, as eval |
+| `swank:compile-file-for-emacs` | `CompileFile` | yes, as load | yes, as load |
 | `swank:load-file` | `LoadFile` | yes | yes |
 | `zparen::completions` | `Complete` | yes | yes |
 | `swank:autodoc` | `Autodoc` | yes | yes |

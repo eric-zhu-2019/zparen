@@ -16,6 +16,7 @@ import type { SystemInfo } from "./protocol/SystemInfo";
 import type { Dependency } from "./protocol/Dependency";
 import type { EditorContext } from "./protocol/EditorContext";
 import type { Thread } from "./protocol/Thread";
+import { type Feature, LANGUAGES } from "./language";
 
 export type TranscriptItem =
   | { id: number; kind: "input"; text: string; package: string }
@@ -269,6 +270,15 @@ export const useStore = create<State>(() => ({
 
 export const set = useStore.setState;
 export const get = useStore.getState;
+
+/** The open project's language, or Common Lisp with no project open. */
+export const projectLanguage = (s: Pick<State, "status"> = get()) => LANGUAGES[s.status.project?.language ?? "common-lisp"];
+
+/** The running Lisp as the status bar names it. SBCL's version is a bare number, and Chez's names Chez. */
+export const lispVersionLabel = (version: string) => (/^\d/.test(version) ? `SBCL ${version}` : version);
+
+/** Whether the open project's language has FEATURE. */
+export const hasFeature = (feature: Feature, s: Pick<State, "status"> = get()) => projectLanguage(s).features.has(feature);
 
 // Whatever opens a view in the right panel, the view gets a tab.
 useStore.subscribe((s) => {

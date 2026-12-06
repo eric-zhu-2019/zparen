@@ -3028,3 +3028,59 @@ test("settings saved when ZParen was ZenLisp carry over", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--editor-font-size"))).toBe("17px");
   expect(await page.evaluate(() => localStorage.getItem("zenlisp.settings"))).toBeNull();
 });
+
+const chezInstalled = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].some(
+  (d) => d && (existsSync(join(d, "chez")) || existsSync(join(d, "scheme"))),
+);
+
+test("a new Chez Scheme project runs Chez, debugs an error, and shows only what Chez supports", async ({ page }) => {
+  test.skip(!chezInstalled, "Chez Scheme is not installed");
+  // ZPAREN_SHOTS names a folder for the screenshots the plan asks for; normal runs write none.
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("chez-zen");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Chez Scheme" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Dependencies" }), "Chez has no dependency manager to choose").toHaveCount(0);
+  const opened = Date.now();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  console.log(`Chez project open to ready REPL: ${Date.now() - opened} ms`);
+  await expect(page.locator(".tab.active")).toHaveText(/main\.ss/);
+  await expect(page.locator(".editor-host")).toContainText("(import (rnrs) (chez-zen))");
+  await expect(page.locator(".titlebar .prompt-name"), "the prompt's name shows in place of the package pop-up").toHaveText("chez");
+  await expect(page.locator(".titlebar select")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { zenRepl: { state: { doc: { toString(): string } } } }).zenRepl.state.doc.toString()), {
+    message: "the REPL's prompt names Chez, not a package",
+  }).toMatch(/chez> $/);
+  await save("chez-new.png");
+
+  await replEval(page, "(define (f x) (car x))");
+  await replEval(page, "(f 5)");
+  const dbg = page.getByTestId("debugger");
+  await expect(dbg.locator(".frame-row", { hasText: "(f 5)" }), "the call that failed is a frame").toBeVisible();
+  await expect(dbg.locator(".restarts .restart"), "Abort is the one way on").toHaveCount(1);
+  await save("chez-debug.png");
+  await dbg.locator(".restarts .restart", { hasText: "ABORT" }).click();
+  await expect(dbg).toHaveCount(0);
+  await replEval(page, "(+ 1 2)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^3$/ }), "the REPL answers again after Abort").toBeVisible();
+
+  await expect(page.locator(".sidebar-modes button")).toHaveText(["Files", "Search"]);
+  await expect(page.locator(".sidebar .section-header", { hasText: "Systems" })).toHaveCount(0);
+  await expect(page.locator(".panel-tab")).toHaveText([/^REPL/, /^Problems/, /^Output/]);
+  await expect(page.locator(".titlebar").getByTitle(/^Inspector/)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  const input = page.getByPlaceholder("Type a command…");
+  for (const label of ["Show Packages", "Rescan Systems", "Install Dependencies", "New REPL in Its Own Thread", "Toggle Inspector", "Show Traced Calls", "Start Profiling Every Thread", "Toggle Learn Lisp"]) {
+    await input.fill(label);
+    await expect(page.locator(".palette .item .label", { hasText: label }), `the palette has no ${label}`).toHaveCount(0);
+  }
+  await input.fill("");
+  await expect(page.locator(".palette .item .label", { hasText: "Restart Lisp" })).toBeVisible();
+  await save("chez-ui.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".repl-buffer"), "no request Chez cannot answer was sent").not.toContainText("unsupported");
+});

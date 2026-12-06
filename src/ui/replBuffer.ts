@@ -7,10 +7,10 @@ import { Annotation, EditorSelection, EditorState, type Extension, Facet, Prec, 
 import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
 import { getCM, Vim } from "@replit/codemirror-vim";
 import { isComplete } from "../lisp/forms";
-import { COMMON_LISP } from "../lisp/syntax";
 import { lispRegions } from "../editor/lisp";
 import { type Region, regionTree } from "../editor/lispSyntax";
-import type { TranscriptItem } from "../store";
+import { syntaxOf } from "../editor/syntax";
+import { hasFeature, projectLanguage, type TranscriptItem } from "../store";
 import { modClick, modKey, platform } from "../os";
 
 /** Marks transactions that write the transcript, which the read-only guard lets through. */
@@ -51,7 +51,7 @@ function addRegions(regions: Region[], pieces: Piece[], state: EditorState): Reg
     const last = out[out.length - 1];
     const from = last && last.mode === "data" && p.mode === "data" && last.to === p.from ? last.from : p.from;
     if (from !== p.from) out.pop();
-    out.push({ from, to: p.to, mode: p.mode, tree: regionTree(COMMON_LISP, state.doc.sliceString(from, p.to), p.mode) });
+    out.push({ from, to: p.to, mode: p.mode, tree: regionTree(syntaxOf(state), state.doc.sliceString(from, p.to), p.mode) });
   }
   return out;
 }
@@ -107,8 +107,10 @@ export const layout = StateField.define<Layout>({
 const mark = (cls: string, attributes?: Record<string, string>) => Decoration.mark({ class: cls, attributes });
 const lineClass = (cls: string) => Decoration.line({ class: cls });
 
+/** The prompt: the package, or in a language without packages, the language's name for its REPL. */
 export function promptText(pkg: string) {
-  return `${pkg === "COMMON-LISP-USER" ? "CL-USER" : pkg}> `;
+  const name = hasFeature("packages") ? (pkg === "COMMON-LISP-USER" ? "CL-USER" : pkg) : projectLanguage().id;
+  return `${name}> `;
 }
 
 /** The text an item adds to the transcript, and how to style it. */
@@ -447,7 +449,7 @@ export function runInput(v: EditorView): boolean {
   if (!handlers) return false;
   const shown = inputText(v.state);
   const code = handlers.reading() ? shown : inputCode(v.state);
-  if (!handlers.reading() && !isComplete(COMMON_LISP, code)) return true;
+  if (!handlers.reading() && !isComplete(syntaxOf(v.state), code)) return true;
   setInput(v, "");
   handlers.submit(code, shown);
   return true;

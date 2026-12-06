@@ -231,6 +231,12 @@ textarea {
   background: var(--bg-hover);
   color: var(--text);
 }
+/* In place of the package pop-up, for a language without packages. */
+.titlebar .prompt-name {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 12px;
+}
 /* The title bar dims while the window is in the background, as the system's does. */
 :root[data-inactive] .titlebar > :not(.spacer) {
   opacity: 0.5;

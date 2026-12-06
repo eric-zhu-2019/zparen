@@ -4,7 +4,7 @@ import { openExternal, pickFile, pickFolder, recentProjects } from "../platform"
 import type { NewDeps } from "../protocol/NewDeps";
 import type { NewLanguage } from "../protocol/NewLanguage";
 import { toggleSidebar, useSettings } from "../settings";
-import { set, useStore } from "../store";
+import { hasFeature, projectLanguage, set, useStore } from "../store";
 import { Icon } from "./Icon";
 import { createCourse, findCourse, openCourse } from "../learn/learn";
 import { shortcut } from "../keys";
@@ -17,6 +17,8 @@ export function TitleBar() {
   const pkg = useStore((s) => s.package);
   const packages = useStore((s) => s.packages);
   const right = useStore((s) => s.right);
+  const hasPackages = useStore((s) => hasFeature("packages", s));
+  const inspector = useStore((s) => hasFeature("inspector", s));
   const state = status.session.state;
   useEffect(() => {
     const root = document.documentElement;
@@ -55,7 +57,12 @@ export function TitleBar() {
       </button>
       {status.project && <ImageChip />}
       <span className="spacer" data-tauri-drag-region />
-      {state === "ready" && (
+      {state === "ready" && !hasPackages && (
+        <span className="prompt-name" title="The REPL's prompt">
+          {projectLanguage({ status }).id}
+        </span>
+      )}
+      {state === "ready" && hasPackages && (
         <select className="select toolbar-select" value={pkg} title="Current package" onChange={(e) => actions.setPackage(e.target.value)}>
           {!packages.includes(pkg) && <option value={pkg}>{pkg}</option>}
           {packages.map((p) => (
@@ -66,14 +73,16 @@ export function TitleBar() {
       <button className="icon-btn" title={`Command palette (${shortcut("palette")})`} onClick={() => set({ palette: "commands" })}>
         <Icon name="search" />
       </button>
-      <button
-        className={`icon-btn`}
-        title={`Inspector (${shortcut("inspector")})`}
-        style={right === "inspector" ? { color: "var(--accent)" } : undefined}
-        onClick={() => set({ right: right === "inspector" ? null : "inspector" })}
-      >
-        <Icon name="eye" />
-      </button>
+      {inspector && (
+        <button
+          className={`icon-btn`}
+          title={`Inspector (${shortcut("inspector")})`}
+          style={right === "inspector" ? { color: "var(--accent)" } : undefined}
+          onClick={() => set({ right: right === "inspector" ? null : "inspector" })}
+        >
+          <Icon name="eye" />
+        </button>
+      )}
       <button
         className="icon-btn"
         title={`AI assistant (${shortcut("assistant")})`}
@@ -274,7 +283,10 @@ const COALTON_DEPS_HINT = "Coalton projects use ocicl, which has a recent Coalto
 const LANGUAGE_HINT: Record<NewLanguage, string> = {
   lisp: "Plain Common Lisp.",
   coalton: "Statically typed code in coalton-toplevel forms, with the coalton system as a dependency.",
+  chez: "Scheme on Chez Scheme: a program and an R6RS library, with no dependency manager.",
 };
+
+const LANGUAGE_NAME: Record<NewLanguage, string> = { lisp: "Common Lisp", coalton: "Coalton", chez: "Chez Scheme" };
 
 const COURSE_DEPS_HINT = "The course uses ocicl, which pins FiveAM for the tests.";
 
@@ -289,7 +301,7 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
   // Opening a new project waits for its Lisp to start, minutes when Coalton downloads first.
   const [creating, setCreating] = useState(false);
   const nameOk = /^[a-z][a-z0-9-]*$/.test(name);
-  const valid = nameOk && parent && (deps !== "ocicl" || ocicl?.ready);
+  const valid = nameOk && parent && (language === "chez" || deps !== "ocicl" || ocicl?.ready);
 
   useEffect(() => {
     const recent = recentProjects()[0];
@@ -360,47 +372,53 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
         {!parent && <div className="dialog-hint">Choose the folder the project goes in.</div>}
         <label>Language</label>
         <div className="segmented" role="radiogroup" aria-label="Language">
-          {(["lisp", "coalton"] as const).map((l) => (
+          {(["lisp", "coalton", "chez"] as const).map((l) => (
             <button
               key={l}
               type="button"
               role="radio"
               aria-checked={language === l}
               className={language === l ? "active" : ""}
-              disabled={course && l === "coalton"}
+              disabled={course && l !== "lisp"}
               onClick={() => {
                 setLanguage(l);
                 if (l === "coalton") setDeps("ocicl");
               }}
             >
-              {l === "lisp" ? "Common Lisp" : "Coalton"}
+              {LANGUAGE_NAME[l]}
             </button>
           ))}
         </div>
         <div className="dialog-hint">{LANGUAGE_HINT[language]}</div>
-        <label>Dependencies</label>
-        <div className="segmented" role="radiogroup" aria-label="Dependencies">
-          {(["quicklisp", "ocicl"] as const).map((d) => (
-            <button
-              key={d}
-              type="button"
-              role="radio"
-              aria-checked={deps === d}
-              className={deps === d ? "active" : ""}
-              disabled={(language === "coalton" || course) && d === "quicklisp"}
-              onClick={() => setDeps(d)}
-            >
-              {d === "quicklisp" ? "Quicklisp" : "ocicl"}
-            </button>
-          ))}
-        </div>
-        <div className="dialog-hint">
-          {deps === "ocicl" && ocicl && !ocicl.ready ? ocicl.missing : course ? COURSE_DEPS_HINT : language === "coalton" ? COALTON_DEPS_HINT : DEPS_HINT[deps]}
-        </div>
+        {language !== "chez" && (
+          <>
+            <label>Dependencies</label>
+            <div className="segmented" role="radiogroup" aria-label="Dependencies">
+              {(["quicklisp", "ocicl"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  role="radio"
+                  aria-checked={deps === d}
+                  className={deps === d ? "active" : ""}
+                  disabled={(language === "coalton" || course) && d === "quicklisp"}
+                  onClick={() => setDeps(d)}
+                >
+                  {d === "quicklisp" ? "Quicklisp" : "ocicl"}
+                </button>
+              ))}
+            </div>
+            <div className="dialog-hint">
+              {deps === "ocicl" && ocicl && !ocicl.ready ? ocicl.missing : course ? COURSE_DEPS_HINT : language === "coalton" ? COALTON_DEPS_HINT : DEPS_HINT[deps]}
+            </div>
+          </>
+        )}
         <div style={{ color: "var(--text-dim)", fontSize: 12, marginTop: 10 }}>
           {course
             ? "Creates an ASDF system with lesson 1, its tests, and a git repository on main."
-            : "Creates an ASDF system with src/, a test system, and an executable build target."}
+            : language === "chez"
+              ? "Creates main.ss and the library it imports, beside it in the project folder."
+              : "Creates an ASDF system with src/, a test system, and an executable build target."}
         </div>
         {error && <div className="error">{error}</div>}
         <div className="row">

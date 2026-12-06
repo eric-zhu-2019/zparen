@@ -404,6 +404,11 @@
     (eval-text text (if (string? file) file (list 'buffer buffer)) start)
     (list ':compilation-result '() 't (/ (- (real-time) t0) 1000.0) 'nil 'nil)))
 
+(define (compile-file path . _)
+  (let ([t0 (real-time)])
+    (eval-text (read-file path) path 0)
+    (list ':compilation-result '() 't (/ (- (real-time) t0) 1000.0) 'nil 'nil)))
+
 (define (load-file path)
   (eval-text (read-file path) path 0)
   "t")
@@ -438,6 +443,7 @@
   `((swank-repl:listener-eval . ,listener-eval)
     (swank:eval-and-grab-output . ,eval-and-grab-output)
     (swank:compile-string-for-emacs . ,compile-string)
+    (swank:compile-file-for-emacs . ,compile-file)
     (swank:load-file . ,load-file)
     (zparen::completions . ,completions)
     (swank:autodoc . ,(lambda (form . _) (autodoc form)))
