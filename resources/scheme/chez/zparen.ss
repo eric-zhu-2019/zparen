@@ -431,12 +431,16 @@
 
 (define (eval-and-grab-output text)
   (let* ([o (open-output-string)]
+         [form (read (open-input-string text))]
          [vals (call-with-values
-                 (lambda () (parameterize ([current-output-port o]) (let ([form (read (open-input-string text))]) (user-eval form form))))
-                 list)])
+                 (lambda () (parameterize ([current-output-port o]) (user-eval form form)))
+                 list)]
+         [shown (map written (filter (lambda (v) (not (eq? v (void)))) vals))])
+    ;; A definition shows its name, as defun does in Common Lisp.
     (list (get-output-string o)
-          (fold-right (lambda (v acc) (if (string=? acc "") (written v) (string-append (written v) "\n" acc)))
-                      "" (filter (lambda (v) (not (eq? v (void)))) vals)))))
+          (cond [(pair? shown) (fold-right (lambda (v acc) (if (string=? acc "") v (string-append v "\n" acc))) "" shown)]
+                [(defined-name form) => symbol->string]
+                [else "; No value"]))))
 
 (define (compile-string text buffer position file . _)
   (let ([start (let ([p (assq ':position position)]) (if p (- (cadr p) 1) 0))]

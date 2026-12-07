@@ -73,6 +73,9 @@ async fn chez_answers_each_request_of_the_swank_subset() {
     let Reply::Definitions { items } = run(c, Op::FindDefinitions { name: "cube".into(), package: "CL-USER".into() }).await else { panic!() };
     assert_eq!(items[0].location.as_ref().unwrap().offset, Some(30), "a compiled form is found where the buffer had it");
 
+    assert_eq!(run(c, eval("(define (twice x) (* 2 x))")).await, Reply::Evaluated { output: String::new(), value: "twice".into() }, "a definition shows its name");
+    assert_eq!(run(c, eval("(display \"\")")).await, Reply::Evaluated { output: String::new(), value: "; No value".into() });
+
     let Reply::Completions { items } = run(c, Op::Complete { prefix: "squ".into(), package: "CL-USER".into(), form: None }).await else { panic!() };
     assert_eq!(items[0].label, "square");
     assert_eq!(items[0].arglist.as_deref(), Some("(square x)"));
