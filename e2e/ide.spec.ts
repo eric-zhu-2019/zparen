@@ -3097,3 +3097,45 @@ test("a new Chez Scheme project runs Chez, debugs an error, and shows only what 
   await page.keyboard.press("Escape");
   await expect(page.locator(".repl-buffer"), "no request Chez cannot answer was sent").not.toContainText("unsupported");
 });
+
+const racketInstalled = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].some((d) => d && existsSync(join(d, "racket")));
+
+test("a new Racket project runs its module, calls a private function from the REPL, and debugs an error", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-zen");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Dependencies" }), "Racket has no dependency manager to choose").toHaveCount(0);
+  const opened = Date.now();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  console.log(`Racket project open to ready REPL: ${Date.now() - opened} ms`);
+  await expect(page.locator(".tab.active")).toHaveText(/main\.rkt/);
+  await expect(page.locator(".titlebar .prompt-name")).toHaveText("racket");
+
+  await page.locator(".editor-host .cm-line", { hasText: "(define (greet name)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go");
+  await page.keyboard.type("(define (secret n) (* n 7");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator(".repl-buffer"), "loading the module runs its main submodule").toContainText("Hello, world!");
+  await replEval(page, "(secret 6)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^42$/ }), "the REPL is in the module, so a private function answers").toBeVisible();
+  await save("racket-eval.png");
+
+  await replEval(page, "(car 5)");
+  const dbg = page.getByTestId("debugger");
+  await expect(dbg, "the debugger shows Racket's message").toContainText("car: contract violation");
+  await expect(dbg.locator(".restarts .restart"), "Abort is the one way on").toHaveCount(1);
+  await save("racket-error.png");
+  await dbg.locator(".restarts .restart", { hasText: "ABORT" }).click();
+  await expect(dbg).toHaveCount(0);
+  await replEval(page, "(+ 1 2)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^3$/ }), "the REPL answers again after Abort").toBeVisible();
+  await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
+});

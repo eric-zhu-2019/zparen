@@ -258,7 +258,7 @@ export async function requestOpenProject(root?: string) {
 }
 
 /** The file a new project opens on, as `project::create` writes it. */
-const MAIN_FILE: Record<NewLanguage, string> = { lisp: "src/main.lisp", coalton: "src/main.ct", chez: "main.ss" };
+const MAIN_FILE: Record<NewLanguage, string> = { lisp: "src/main.lisp", coalton: "src/main.ct", chez: "main.ss", racket: "main.rkt" };
 
 /** Creates and opens a project; false when the user chose to stay in the open one. */
 export async function newProject(parent: string, name: string, deps: NewDeps = "quicklisp", language: NewLanguage = "lisp") {

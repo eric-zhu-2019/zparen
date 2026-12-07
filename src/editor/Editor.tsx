@@ -28,6 +28,7 @@ import { structureExtension } from "./structure";
 import { editorMenu } from "./contextMenu";
 import { ContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
 import { languageFor } from "../language";
+import { lispPackage } from "./region";
 
 /**
  * The change that turns `from` into `to`: the span between their common start
@@ -105,19 +106,23 @@ export function Editor({ pane }: { pane: number }) {
     const tab = useStore.getState().tabs.find((t) => t.path === path);
     const st = EditorState.create({
       doc: tab?.text ?? "",
-      extensions: editorExtensions({
-        language: languageFor(path),
-        vim: useSettings.getState().vim,
-        structure: useSettings.getState().parinfer ? structureExtension() : fallbackStructure,
-        onChange: (text) => {
-          actions.updateTab(path, text);
-          actions.checkSoon(path);
-        },
-        onBreakpoints: (list, toggled) => actions.breakpointsChanged(path, list, toggled),
-        readOnly: actions.readOnlyFile(path),
-        wrap: useSettings.getState().wordWrap,
-        problems: useSettings.getState().problems,
-      }),
+      extensions: [
+        // A Racket file evaluates in its own module, which the server finds by the file's path.
+        languageFor(path).id === "racket" ? lispPackage.of(() => path) : [],
+        editorExtensions({
+          language: languageFor(path),
+          vim: useSettings.getState().vim,
+          structure: useSettings.getState().parinfer ? structureExtension() : fallbackStructure,
+          onChange: (text) => {
+            actions.updateTab(path, text);
+            actions.checkSoon(path);
+          },
+          onBreakpoints: (list, toggled) => actions.breakpointsChanged(path, list, toggled),
+          readOnly: actions.readOnlyFile(path),
+          wrap: useSettings.getState().wordWrap,
+          problems: useSettings.getState().problems,
+        }),
+      ],
     }).update({ effects: setBreakpoints.of(useStore.getState().breakpoints[path] ?? []) }).state;
     states.current.set(path, st);
     return st;

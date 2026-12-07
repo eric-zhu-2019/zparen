@@ -91,6 +91,8 @@ pub enum NewLanguage {
     Coalton,
     /// Chez Scheme: a program and an R6RS library beside it, with no dependency manager.
     Chez,
+    /// Racket: a module and the info.rkt that makes the folder a package.
+    Racket,
 }
 
 const VENDOR_DIRS: [&str; 4] = ["vendor", "lib", "third_party", "deps"];
@@ -309,6 +311,7 @@ fn main_file(language: NewLanguage) -> &'static str {
         NewLanguage::Lisp => "src/main.lisp",
         NewLanguage::Coalton => "src/main.ct",
         NewLanguage::Chez => "main.ss",
+        NewLanguage::Racket => "main.rkt",
     }
 }
 
@@ -323,8 +326,10 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     if !valid_name(name) {
         return Err(std::io::Error::other("project names use lowercase letters, digits and dashes"));
     }
-    if language == NewLanguage::Chez {
-        return create_chez(parent, name);
+    match language {
+        NewLanguage::Chez => return create_chez(parent, name),
+        NewLanguage::Racket => return create_racket(parent, name),
+        NewLanguage::Lisp | NewLanguage::Coalton => {}
     }
     if language == NewLanguage::Coalton && deps != NewDeps::Ocicl {
         return Err(std::io::Error::other(COALTON_NEEDS_OCICL));
@@ -339,7 +344,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     // Coalton's own file type, .ct, is Lisp syntax that coalton-asdf compiles with Coalton's reader.
     let (asdf_extensions, depends, uses, main_kind) = match language {
         NewLanguage::Lisp => ("", "", "#:cl", ":file"),
-        NewLanguage::Chez => unreachable!("create_chez makes Chez projects"),
+        NewLanguage::Chez | NewLanguage::Racket => unreachable!("Scheme projects are made above"),
         // coalton-asdf ships inside the coalton release, so a manager that fetches by
         // release, as ocicl does, finds it only once coalton is there.
         NewLanguage::Coalton => ("  :defsystem-depends-on (\"coalton\" \"coalton-asdf\")\n", "\"coalton\"", "#:coalton #:coalton-prelude", ":ct-file"),
@@ -386,7 +391,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
   (write-line (greet "world")))
 "#
                 ),
-                NewLanguage::Chez => unreachable!("create_chez makes Chez projects"),
+                NewLanguage::Chez | NewLanguage::Racket => unreachable!("Scheme projects are made above"),
                 NewLanguage::Coalton => format!(
                     r#"(in-package #:{name})
 
@@ -459,6 +464,39 @@ fn create_chez(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
 (newline)
 "#
         ),
+    )?;
+    Ok(root)
+}
+
+/// Creates a Racket project: `main.rkt`, a module with a main submodule, and the
+/// `info.rkt` that lets `raco pkg install` install the folder as a package.
+fn create_racket(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let root = parent.join(name);
+    if root.exists() {
+        return Err(std::io::Error::other(format!("{} already exists", root.display())));
+    }
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(
+        root.join("info.rkt"),
+        format!(
+            r#"#lang info
+(define collection "{name}")
+(define deps '("base"))
+"#
+        ),
+    )?;
+    std::fs::write(
+        root.join(main_file(NewLanguage::Racket)),
+        r#"#lang racket/base
+
+(provide greet)
+
+(define (greet name)
+  (string-append "Hello, " name "!"))
+
+(module+ main
+  (displayln (greet "world")))
+"#,
     )?;
     Ok(root)
 }
@@ -593,6 +631,23 @@ mod tests {
             return;
         }
         let out = std::process::Command::new(chez).args(["--script", "main.ss"]).current_dir(&root).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
+    }
+
+    #[test]
+    fn a_racket_project_is_a_package_whose_main_module_racket_runs() {
+        let parent = tmp("create-racket");
+        let root = create(&parent, "racket-zen", NewDeps::Ocicl, NewLanguage::Racket).unwrap();
+        assert_eq!(Project::detect(&root).language, ProjectLanguage::Racket);
+        assert!(root.join("info.rkt").is_file() && !root.join("racket-zen.asd").exists());
+        assert!(create(&parent, "racket-zen", NewDeps::Quicklisp, NewLanguage::Racket).is_err(), "an existing folder is left alone");
+        let racket = crate::session::find_racket();
+        if !racket.is_file() {
+            eprintln!("skipped running main.rkt: Racket is not installed");
+            return;
+        }
+        let out = std::process::Command::new(racket).arg("main.rkt").current_dir(&root).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
     }

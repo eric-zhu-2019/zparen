@@ -342,37 +342,41 @@ With threads, a reader thread takes messages as they come. `:emacs-interrupt` se
 
 **Files.**
 
-- [ ] Create `resources/scheme/racket/zparen.rkt`.
+- [x] Create `resources/scheme/racket/zparen.rkt`.
 - [x] Edit `crates/zparen-core/src/session.rs`, `workbench.rs`, and `src-tauri/tauri.conf.json`.
-- [ ] Create `crates/zparen-core/tests/racket.rs`.
-- [ ] Edit `e2e/ide.spec.ts`.
+- [x] Create `crates/zparen-core/tests/racket.rs`.
+- [x] Edit `e2e/ide.spec.ts`.
 
 **Build.**
 
-- [ ] Write the Racket server with the same Swank subset as Chez. It evaluates in the namespace of the file's module.
-- [ ] Add `Runtime::Racket`. It finds `racket` on the path, or the path in the Lisp settings.
-- [ ] Add Racket to the New Project dialog. It writes `info.rkt` and `main.rkt`.
+- [x] Write the Racket server with the same Swank subset as Chez. It evaluates in the namespace of the file's module.
+- [x] Add `Runtime::Racket`. It finds `racket` on the path or in the usual install folders, or `$ZPAREN_RACKET`. A setting for the path comes in L8.
+- [x] Add Racket to the New Project dialog. It writes `info.rkt` and `main.rkt`.
+
+Loading a module file (Compile and Load File) runs it, and its `main` submodule, in a fresh namespace, and the REPL then evaluates in that module, so its private definitions answer. A form from a Racket file evaluates in that file's module. The editor sends the file's path as the request's package, and the server loads the module first when it is not loaded yet. Modules load with `compile-enforce-module-constants` off, so a definition can change from the editor.
+
+Racket CS without errortrace gives an error's context only as the module's top level and a line, even with inlining off. The debugger shows the message, the exception type, and that context. Frame locals are empty, and evaluation in a frame runs in the request's module. A full Racket install has errortrace, which the server does not use yet. A procedure with keywords, such as `sort`, is bound as syntax, so the server evaluates its name to find the procedure for argument lists. A reader thread passes `:emacs-interrupt` to the evaluation as a break.
 
 **You see.**
 
-- [ ] In a Racket project, the REPL evaluates in the current file's module, completes names, shows arity and keywords, describes bindings, and shows the error message and context on an error.
+- [x] In a Racket project, the REPL evaluates in the current file's module, completes names, shows arity and keywords, describes bindings, and shows the error message and context on an error.
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `crates/zparen-core/tests/racket.rs` runs each request in Appendix E against a real Racket. It skips when Racket is not installed. Run `cargo test -p zparen-core --test racket`.
+- [x] `crates/zparen-core/tests/racket.rs` runs each request in Appendix E against a real Racket. It skips when Racket is not installed. Run `cargo test -p zparen-core --test racket`.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Three lanes on this Mac.
 
-- [ ] Lane 1. Regression lane against trunk. Run the full Playwright suite at trunk and at the head. Gate the new Racket e2e test. Pass when every trunk test still passes and the new one passes.
-- [ ] Lane 2. Create a Racket project, define a private function in `main.rkt`, and call it from the REPL. Save `racket-eval.png`. Pass when the REPL returns its value.
-- [ ] Lane 3. Raise an error. Save `racket-error.png`. Pass when the debugger shows the message and **Abort** returns to the REPL.
+- [x] Lane 1. Regression lane against trunk. Run the full Playwright suite at trunk and at the head. Gate the new Racket e2e test. Pass when every trunk test still passes and the new one passes.
+- [x] Lane 2. Create a Racket project, define a private function in `main.rkt`, and call it from the REPL. Save `racket-eval.png`. Pass when the REPL returns its value.
+- [x] Lane 3. Raise an error. Save `racket-error.png`. Pass when the debugger shows the message and **Abort** returns to the REPL.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. The time from `StartSession` to `Ready` for a Racket project.
-- [ ] Probe. Time it in `tests/racket.rs`, five runs.
+- [x] Metric. The time from `StartSession` to `Ready` for a Racket project.
+- [x] Probe. Time it in `tests/racket.rs`, five runs.
 - [ ] Baseline. Trunk has no Racket session. Record the CL value from L4.
-- [ ] Rule. Racket must reach `Ready` in under 3 seconds with a compiled project.
+- [x] Rule. Racket must reach `Ready` in under 3 seconds with a compiled project. Measured: 164 ms median of 5 session starts, and 324 ms from Create to a ready REPL in the e2e test. `(+ 1 2)` answers in 0.86 ms.
 
 **Review gate.** The operator reviews before merge.
 
@@ -447,7 +451,7 @@ A Chez server that speaks a subset of Swank works end to end. The prototype is `
 
 Racket reads the same messages with its default reader. Chez frames with source locations and variables came from `condition-continuation` and `inspect/object` after compiling with `generate-inspector-information`. The research notes are in the scratchpad under `scheme-research/`.
 
-These stay unproven. Racket error context without errortrace is coarse, and the Homebrew `minimal-racket` has no errortrace. Interrupting a running Chez evaluation over stdio is untested.
+Racket error context without errortrace is coarse, as L7 confirmed. Interrupting a running Chez or Racket evaluation over stdio works, with a reader thread in each server.
 
 ## Appendix B. Alternatives rejected
 
@@ -543,8 +547,8 @@ The Scheme servers read and write Swank messages, a 6-digit hex byte length foll
 | `swank:find-definitions-for-emacs` | `FindDefinitions` | yes, with source info | yes |
 | `swank:swank-macroexpand-1` and `-all` | `Macroexpand` | yes | yes |
 | `swank:backtrace` | `Backtrace` | yes | context only |
-| `swank:frame-locals-and-catch-tags` | `FrameLocals` | yes | no |
-| `zparen::eval-in-frame-quietly` | `EvalInFrame` | yes | no |
+| `swank:frame-locals-and-catch-tags` | `FrameLocals` | yes | empty |
+| `zparen::eval-in-frame-quietly` | `EvalInFrame` | yes | in the module |
 | `swank:invoke-nth-restart-for-emacs` | `InvokeRestart` | Abort only | Abort only |
 | `zparen::check-text` | `CheckText` | yes, read errors | yes, read errors |
 | `zparen::classify-symbols` | `ClassifySymbols` | yes | yes |

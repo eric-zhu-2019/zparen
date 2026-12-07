@@ -453,6 +453,7 @@ impl Workbench {
         let mut cfg = self.configured();
         cfg.runtime = match project.as_ref().map(|p| p.language) {
             Some(ProjectLanguage::Chez) => Runtime::Chez,
+            Some(ProjectLanguage::Racket) => Runtime::Racket,
             _ => Runtime::Sbcl,
         };
         if let Some(p) = &project {

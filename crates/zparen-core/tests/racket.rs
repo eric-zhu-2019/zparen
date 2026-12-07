@@ -1,0 +1,276 @@
+//! The Racket server against a real Racket. Each test skips when Racket is not installed.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use zparen_core::ops::{AutodocArg, CursorMarker, Op, Reply};
+use zparen_core::session::{find_racket, Runtime, Session, SessionConfig};
+use zparen_core::swank::{Connection, Debugger, Event};
+use zparen_core::workbench::{Request, Response, SessionState, Workbench};
+
+fn resources() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources")
+}
+
+fn config() -> Option<SessionConfig> {
+    if !find_racket().is_file() {
+        eprintln!("skipped: Racket is not installed");
+        return None;
+    }
+    let mut cfg = SessionConfig::new(resources());
+    cfg.runtime = Runtime::Racket;
+    Some(cfg)
+}
+
+async fn run(conn: &Connection, op: Op) -> Reply {
+    tokio::time::timeout(Duration::from_secs(20), op.run(conn)).await.expect("Racket answers").expect("request succeeds")
+}
+
+fn eval(form: &str) -> Op {
+    Op::Eval { form: form.into(), package: "CL-USER".into() }
+}
+
+fn repl(input: &str) -> Op {
+    Op::ReplEval { input: input.into(), package: "CL-USER".into() }
+}
+
+fn value(v: &str) -> Reply {
+    Reply::Evaluated { output: String::new(), value: v.into() }
+}
+
+const MAIN: &str = "#lang racket/base\n;; main\n(provide greet)\n(define (secret n #:scale [k 2]) (* n k))\n(define (greet who) (string-append \"Hello, \" who \"!\"))\n(module+ main (displayln (greet \"world\")))\n";
+
+fn project(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("zparen-racket-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.rkt"), MAIN).unwrap();
+    root
+}
+
+fn main_rkt(root: &Path) -> String {
+    root.join("main.rkt").display().to_string()
+}
+
+async fn next_debug(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Debugger {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Debug(d) = events.recv().await.unwrap() {
+                break d;
+            }
+        }
+    })
+    .await
+    .expect("the debugger opens")
+}
+
+#[tokio::test]
+async fn racket_answers_each_request_of_the_swank_subset() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = &s.conn;
+    let mut events = c.subscribe();
+    let root = project("subset");
+    let main = main_rkt(&root);
+
+    assert_eq!(run(c, eval("(begin (display \"hi\") (+ 1 2))")).await, Reply::Evaluated { output: "hi".into(), value: "3".into() });
+    assert_eq!(run(c, eval("(list 1 \"a\" 'b)")).await, value("'(1 \"a\" b)"), "values print as Racket's REPL prints them");
+    assert_eq!(run(c, eval("(define (twice x) (* 2 x))")).await, value("twice"), "a definition shows its name");
+    assert_eq!(run(c, eval("(void)")).await, value("; No value"));
+
+    run(c, Op::LoadFile { path: main.clone() }).await;
+    let mut printed = String::new();
+    while let Ok(Ok(Event::Output { text, .. })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        printed.push_str(&text);
+    }
+    assert_eq!(printed, "Hello, world!\n", "loading a module runs its main submodule");
+    run(c, repl("(secret 21)")).await;
+    let mut printed = Vec::new();
+    while let Ok(Ok(Event::Output { text, target })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        printed.push((text, target));
+    }
+    assert_eq!(printed, vec![("42\n".to_string(), Some("repl-result".to_string()))], "the REPL evaluates in the loaded module, so its private functions answer");
+
+    let compiled = run(c, Op::CompileForm { form: "(define (secret n) (* n 10))".into(), package: main.clone(), buffer: "main.rkt".into(), file: Some(main.clone()), offset: 0 }).await;
+    assert!(matches!(compiled, Reply::Compiled { success: true, .. }), "{compiled:?}");
+    assert_eq!(run(c, Op::Eval { form: "(secret 2)".into(), package: main.clone() }).await, value("20"), "a form from the file changes the module's definition");
+
+    let Reply::Definitions { items } = run(c, Op::FindDefinitions { name: "greet".into(), package: main.clone() }).await else { panic!() };
+    let at = items[0].location.as_ref().unwrap();
+    assert_eq!((at.file.as_deref(), at.offset), (Some(main.as_str()), Some(MAIN.find("(define (greet").unwrap() as i64)));
+
+    let Reply::Completions { items } = run(c, Op::Complete { prefix: "secr".into(), package: main.clone(), form: None }).await else { panic!() };
+    assert_eq!(items[0].label, "secret");
+    let Reply::Completions { items } = run(c, Op::Complete { prefix: "string-app".into(), package: main.clone(), form: None }).await else { panic!() };
+    assert_eq!(items[0].label, "string-append");
+
+    let token = |t: &str| AutodocArg::Token(t.into());
+    let cursor = AutodocArg::Cursor(CursorMarker { cursor: true });
+    run(c, eval("(define (area w h) (* w h))")).await;
+    let doc = run(c, Op::Autodoc { form: vec![token("area"), token("2"), token(""), cursor], package: "CL-USER".into() }).await;
+    let Reply::Arglist { text, active: Some(span) } = doc else { panic!("{doc:?}") };
+    assert_eq!((text.as_str(), &text[span.start..span.end]), ("(area w h)", "h"));
+
+    let Reply::Text { text } = run(c, Op::Describe { symbol: "greet".into(), package: main.clone() }).await else { panic!() };
+    assert!(text.contains("procedure") && text.contains("(greet who)"), "{text}");
+    let Reply::Text { text } = run(c, Op::Describe { symbol: "string-split".into(), package: "CL-USER".into() }).await else { panic!() };
+    assert_eq!(text, "string-split is not defined.", "the REPL's module is racket/base, which has no string-split");
+    let Reply::Text { text } = run(c, Op::Describe { symbol: "sort".into(), package: "CL-USER".into() }).await else { panic!() };
+    assert!(text.contains("#:key"), "keywords show: {text}");
+
+    let Reply::Text { text } = run(c, Op::Macroexpand { form: "(when (> 1 0) 'yes)".into(), package: "CL-USER".into(), all: false }).await else { panic!() };
+    assert!(text.starts_with("(if"), "{text}");
+
+    let names = ["define", "when", "car", "greet", "nope"].map(String::from).to_vec();
+    let Reply::Names { items } = run(c, Op::ClassifySymbols { names, package: main.clone() }).await else { panic!() };
+    assert_eq!(items, ["special", "macro", "function", "function", ""]);
+
+    let checked = run(c, Op::CheckText { text: "(define (g x) x)\n(oops".into(), package: "CL-USER".into(), file: None }).await;
+    let Reply::Compiled { success: false, notes, .. } = checked else { panic!("{checked:?}") };
+    assert_eq!(notes[0].location.as_ref().and_then(|l| l.offset), Some(17), "the note points at the unclosed form");
+    assert!(!notes[0].message.starts_with("check:"), "{}", notes[0].message);
+
+    let big = tokio::time::timeout(Duration::from_secs(30), eval("(make-string 17000000 #\\a)").run(c)).await.expect("a reply too large for Swank still gets an answer");
+    assert!(big.is_err(), "{big:?}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_editor_form_runs_in_its_file_module_even_before_the_file_is_loaded() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let root = project("unloaded");
+    let main = main_rkt(&root);
+    assert_eq!(run(&s.conn, Op::Eval { form: "(secret 5 #:scale 3)".into(), package: main }).await, value("15"));
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_racket_error_opens_the_debugger_with_its_message_and_context() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = s.conn.clone();
+    let mut events = c.subscribe();
+    let root = project("error");
+    std::fs::write(root.join("main.rkt"), "#lang racket/base\n(define (f x) (+ 1 (car x)))\n(define (g n) (f (* n 2)))\n").unwrap();
+    run(&c, Op::LoadFile { path: main_rkt(&root) }).await;
+
+    let pending = tokio::spawn({
+        let c = c.clone();
+        async move { eval("(g 3)").run(&c).await }
+    });
+    let dbg = next_debug(&mut events).await;
+    assert!(dbg.condition.contains("car") && dbg.condition.contains("6"), "{}", dbg.condition);
+    assert!(dbg.condition_type.contains("exn:fail:contract"), "{}", dbg.condition_type);
+    // Without errortrace, Racket CS names only the module's top level as the context.
+    assert!(dbg.frames.iter().any(|f| f.description.starts_with("body of main.rkt")), "the context names the file: {:?}", dbg.frames);
+    assert!(dbg.frames.iter().all(|f| !f.description.contains("zparen.rkt")), "the server's own frames are left out: {:?}", dbg.frames);
+    assert_eq!(dbg.restarts.len(), 1);
+
+    let Reply::Locals { items } = run(&c, Op::FrameLocals { thread: dbg.thread, frame: 0 }).await else { panic!() };
+    assert!(items.is_empty(), "Racket keeps no frame variables");
+    let Reply::Text { text } = run(&c, Op::EvalInFrame { thread: dbg.thread, frame: 0, form: "(+ 1 2)".into(), package: "CL-USER".into() }).await else { panic!() };
+    assert_eq!(text, "3");
+
+    let _ = Op::InvokeRestart { thread: dbg.thread, level: dbg.level, index: 0 }.run(&c).await;
+    let aborted = tokio::time::timeout(Duration::from_secs(5), pending).await.expect("the request returns").unwrap();
+    assert!(aborted.is_err(), "the aborted request fails: {aborted:?}");
+    assert_eq!(run(&c, eval("(+ 1 2)")).await, value("3"), "the session still answers");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_interrupt_stops_a_running_racket_evaluation() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = s.conn.clone();
+    let mut events = c.subscribe();
+    run(&c, eval("(define (spin n) (spin (+ n 1)))")).await;
+    for round in 0..2 {
+        let pending = tokio::spawn({
+            let c = c.clone();
+            async move { eval("(spin 0)").run(&c).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Op::Interrupt.run(&c).await.unwrap();
+        let dbg = next_debug(&mut events).await;
+        assert!(dbg.condition.contains("break"), "round {round}: {}", dbg.condition);
+        let _ = Op::InvokeRestart { thread: dbg.thread, level: dbg.level, index: 0 }.run(&c).await;
+        let aborted = tokio::time::timeout(Duration::from_secs(5), pending).await.expect("the request returns").unwrap();
+        assert!(aborted.is_err());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    Op::Interrupt.run(&c).await.unwrap();
+    assert_eq!(run(&c, eval("(+ 1 2)")).await, value("3"), "an interrupt while idle stops nothing later");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn ten_thousand_printed_lines_all_arrive_from_racket() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let mut events = s.conn.subscribe();
+    run(&s.conn, repl("(for ([i 10000]) (printf \"line ~a\\n\" i))")).await;
+    let mut text = String::new();
+    while let Ok(Ok(Event::Output { text: t, .. })) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await {
+        text.push_str(&t);
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 10_000);
+    assert!(lines.iter().enumerate().all(|(i, l)| *l == format!("line {i}")), "every line arrives in order");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn racket_is_ready_within_3_seconds_and_answers_within_20_ms() {
+    let Some(cfg) = config() else { return };
+    let mut starts = Vec::new();
+    let mut trips = Vec::new();
+    for _ in 0..5 {
+        let t = Instant::now();
+        let s = Session::start(&cfg).await.expect("racket starts");
+        starts.push(t.elapsed());
+        let t = Instant::now();
+        run(&s.conn, eval("(+ 1 2)")).await;
+        trips.push(t.elapsed());
+        s.stop().await;
+    }
+    starts.sort();
+    trips.sort();
+    eprintln!("racket start median {:?}, (+ 1 2) median {:?}", starts[2], trips[2]);
+    assert!(starts[2] < Duration::from_secs(3), "{starts:?}");
+    assert!(trips[2] < Duration::from_millis(20), "{trips:?}");
+}
+
+#[tokio::test]
+async fn a_racket_project_starts_racket_in_its_folder() {
+    let Some(_) = config() else { return };
+    let root = project("workbench");
+    let wb = Workbench::new(SessionConfig::new(resources()));
+    wb.handle(Request::OpenProject { root: root.display().to_string() }).await.unwrap();
+    wb.handle(Request::StartSession).await.unwrap();
+    let state = wb.status().await.session;
+    let SessionState::Ready { version, image, .. } = state else { panic!("{state:?}") };
+    assert!(version.starts_with("Racket v"), "{version}");
+    assert!(!image);
+    let Response::Lisp { reply } = wb.handle(Request::Lisp { op: eval("(path->string (current-directory))") }).await.unwrap() else { panic!() };
+    let Reply::Evaluated { value, .. } = reply else { panic!() };
+    assert!(value.contains("zparen-racket-workbench"), "Racket runs in the project folder: {value}");
+    wb.stop().await;
+}
+
+#[test]
+fn the_racket_server_exits_when_its_input_closes() {
+    if !find_racket().is_file() {
+        return;
+    }
+    let script = resources().join("scheme/racket/zparen.rkt");
+    let mut child = std::process::Command::new(find_racket()).arg(script).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if child.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    panic!("the server still runs 5 s after stdin closed");
+}

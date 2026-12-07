@@ -284,9 +284,10 @@ const LANGUAGE_HINT: Record<NewLanguage, string> = {
   lisp: "Plain Common Lisp.",
   coalton: "Statically typed code in coalton-toplevel forms, with the coalton system as a dependency.",
   chez: "Scheme on Chez Scheme: a program and an R6RS library, with no dependency manager.",
+  racket: "Racket: a module with a main submodule, and the info.rkt that makes the folder a package.",
 };
 
-const LANGUAGE_NAME: Record<NewLanguage, string> = { lisp: "Common Lisp", coalton: "Coalton", chez: "Chez Scheme" };
+const LANGUAGE_NAME: Record<NewLanguage, string> = { lisp: "Common Lisp", coalton: "Coalton", chez: "Chez Scheme", racket: "Racket" };
 
 const COURSE_DEPS_HINT = "The course uses ocicl, which pins FiveAM for the tests.";
 
@@ -301,7 +302,9 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
   // Opening a new project waits for its Lisp to start, minutes when Coalton downloads first.
   const [creating, setCreating] = useState(false);
   const nameOk = /^[a-z][a-z0-9-]*$/.test(name);
-  const valid = nameOk && parent && (language === "chez" || deps !== "ocicl" || ocicl?.ready);
+  // Chez and Racket projects have no Common Lisp dependency manager to choose.
+  const scheme = language === "chez" || language === "racket";
+  const valid = nameOk && parent && (scheme || deps !== "ocicl" || ocicl?.ready);
 
   useEffect(() => {
     const recent = recentProjects()[0];
@@ -372,7 +375,7 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
         {!parent && <div className="dialog-hint">Choose the folder the project goes in.</div>}
         <label>Language</label>
         <div className="segmented" role="radiogroup" aria-label="Language">
-          {(["lisp", "coalton", "chez"] as const).map((l) => (
+          {(["lisp", "coalton", "chez", "racket"] as const).map((l) => (
             <button
               key={l}
               type="button"
@@ -390,7 +393,7 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
           ))}
         </div>
         <div className="dialog-hint">{LANGUAGE_HINT[language]}</div>
-        {language !== "chez" && (
+        {!scheme && (
           <>
             <label>Dependencies</label>
             <div className="segmented" role="radiogroup" aria-label="Dependencies">
@@ -418,6 +421,8 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
             ? "Creates an ASDF system with lesson 1, its tests, and a git repository on main."
             : language === "chez"
               ? "Creates main.ss and the library it imports, beside it in the project folder."
+              : language === "racket"
+                ? "Creates main.rkt and info.rkt in the project folder."
               : "Creates an ASDF system with src/, a test system, and an executable build target."}
         </div>
         {error && <div className="error">{error}</div>}

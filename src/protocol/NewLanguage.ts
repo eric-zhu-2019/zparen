@@ -3,4 +3,4 @@
 /**
  * The language a new project's code is written in.
  */
-export type NewLanguage = "lisp" | "coalton" | "chez";
+export type NewLanguage = "lisp" | "coalton" | "chez" | "racket";
