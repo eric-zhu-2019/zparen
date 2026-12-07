@@ -3057,6 +3057,19 @@ test("a new Chez Scheme project runs Chez, debugs an error, and shows only what 
   }).toMatch(/chez> $/);
   await save("chez-new.png");
 
+  await page.locator(".editor-host .cm-line", { hasText: "(newline)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go");
+  await page.keyboard.type("(define (twice x) (* 2 x");
+  await page.keyboard.press("Escape");
+  await page.keyboard.type(",e");
+  await expect(page.locator(".editor-host .cm-inline-result").last(), "evaluating a definition shows its name").toHaveText("⇒ twice");
+  await page.locator(".editor-host .cm-line", { hasText: "(newline)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type(",e");
+  await expect(page.locator(".editor-host .cm-inline-result").first(), "a form with no value says so").toHaveText("⇒ ; No value");
+  await save("chez-inline.png");
+
   await replEval(page, "(define (f x) (car x))");
   await replEval(page, "(f 5)");
   const dbg = page.getByTestId("debugger");

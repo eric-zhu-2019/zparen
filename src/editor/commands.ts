@@ -161,7 +161,8 @@ function compileDefinition(view: EditorView, form: { from: number; to: number; t
       if (r.kind !== "compiled") return;
       if (path) set((s) => ({ notes: { ...s.notes, [path]: [...(s.notes[path] ?? []).filter((n) => !inRange(n, form)), ...r.notes] } }));
       const failed = !r.success || r.notes.some((n) => n.severity === "error" || n.severity === "read-error");
-      const label = name.toUpperCase();
+      // Common Lisp prints names in upper case. Scheme keeps the case they were written in.
+      const label = syntaxOf(view.state).foldCase ? name.toUpperCase() : name;
       const text = failed ? "compile failed" : r.notes.length ? `${label} (${r.notes.length} note${r.notes.length > 1 ? "s" : ""})` : label;
       view.dispatch({ effects: showInline.of({ ...at, kind: failed ? "error" : "result", text }) });
     })
