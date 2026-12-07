@@ -4,7 +4,7 @@ ZParen edits and runs only Common Lisp today. This program adds Chez Scheme and 
 
 The rule the program enforces is that every Common Lisp behavior stays the same. Each step either changes no behavior or adds behavior only for the new languages.
 
-The steps, in order, are L1 the language table, L2 the syntax for every reader, L3 Scheme syntax, L4 the session transport, L5 the Chez server, L6 the Chez UI, L7 the Racket server, and L8 the docs and the runtime settings.
+The steps, in order, are L1 the language table, L2 the syntax for every reader, L3 Scheme syntax, L4 the session transport, L5 the Chez server, L6 the Chez UI, L7 the Racket server, L8 Racket and Chez projects, and L9 the docs and the runtime settings.
 
 ## How to read this
 
@@ -34,8 +34,8 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 - [ ] Follow this order. Each step starts only after the previous one is verified.
   - [ ] L1, then L2, then L3. These touch only `src/`.
   - [ ] L4 after L3. L4 touches only `crates/zparen-core/src/` and `src-tauri/`.
-  - [ ] L5 after L4, L6 after L5, L7 after L6, and L8 last.
-- [ ] Hold the review gate. L3, L6, L7, and L8 change what a person sees. The operator tries them in the app before they merge.
+  - [ ] L5 after L4, L6 after L5, L7 after L6, L8 after L7, and L9 last.
+- [ ] Hold the review gate. L3, L6, L7, L8, and L9 change what a person sees. The operator tries them in the app before they merge.
 
 ### PR mechanics, for every PR
 
@@ -249,7 +249,7 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 **Build.**
 
 - [x] Write the Chez server. It speaks the Swank subset in Appendix E over stdin and stdout.
-- [x] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez`, `chezscheme`, or `scheme` on the path or in the usual install folders, or `$ZPAREN_CHEZ`. A setting for the path comes in L8.
+- [x] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez`, `chezscheme`, or `scheme` on the path or in the usual install folders, or `$ZPAREN_CHEZ`. A setting for the path comes in L9.
 - [x] Send Chez errors as `:debug` events with frames, one `Abort` restart, frame locals, and evaluation in a frame.
 
 The frames do not come from the continuation inspector. Chez keeps no frame for a tail call and no dead variable, so `(f 5)` with `(define (f x) (car x))` shows no `f` and no `x`, even at `debug-level` 3. With debug code on, the server's `define` records each call's name and arguments as a continuation attachment, as Racket CS does for errortrace. A tail call replaces the caller's attachment, so loops still run in constant space. Locals are a procedure's arguments, not its `let` variables. Procedures in a `library` form use Chez's own `define` and show no frame. A top-level `import` of `(rnrs)` or `(chezscheme)` brings back their `define`, so the server puts its own back after each import, unless the import brought a different `define`. Chez before version 10 has no continuation attachments, so it runs without frames.
@@ -350,7 +350,7 @@ With threads, a reader thread takes messages as they come. `:emacs-interrupt` se
 **Build.**
 
 - [x] Write the Racket server with the same Swank subset as Chez. It evaluates in the namespace of the file's module.
-- [x] Add `Runtime::Racket`. It finds `racket` on the path or in the usual install folders, or `$ZPAREN_RACKET`. A setting for the path comes in L8.
+- [x] Add `Runtime::Racket`. It finds `racket` on the path or in the usual install folders, or `$ZPAREN_RACKET`. A setting for the path comes in L9.
 - [x] Add Racket to the New Project dialog. It writes `info.rkt` and `main.rkt`.
 
 Loading a module file (Compile and Load File) runs it, and its `main` submodule, in a fresh namespace, and the REPL then evaluates in that module, so its private definitions answer. A form from a Racket file evaluates in that file's module. The editor sends the file's path as the request's package, and the server loads the module first when it is not loaded yet. Modules load with `compile-enforce-module-constants` off, so a definition can change from the editor.
@@ -389,9 +389,74 @@ Racket CS without errortrace gives an error's context only as the module's top l
 - [ ] Rebased onto `main`.
 - [ ] The operator merges.
 
-## Document the languages and their runtime settings (L8)
+## Manage Racket and Chez projects (L8)
 
 **Depends on.** L7.
+
+A Common Lisp project in ZParen is an ASDF system with dependencies and tests. Racket has the same parts under other names. Chez has no project file, so a Chez project is its folder of libraries, with Akku as the optional package manager.
+
+| Common Lisp | Racket | Chez Scheme |
+|---|---|---|
+| `.asd` system | `info.rkt` package: `collection`, `deps`, `build-deps` | The folder. `Akku.manifest` when Akku manages it. |
+| Quicklisp or ocicl | `raco pkg install` from pkgs.racket-lang.org | `akku install` into `.akku/lib` |
+| Load the system | `require` by path or collection, compiled to `compiled/` | `import` of R6RS libraries found through `library-directories` |
+| Test system | `rackunit` tests in `(module+ test …)` | No standard. Out of scope. |
+
+**Files.**
+
+- [ ] Edit `crates/zparen-core/src/project.rs`. Add `DepManager::RacketPkg` and `DepManager::Akku`, found by `Project::detect`.
+- [ ] Edit `resources/scheme/racket/zparen.rkt` and `resources/scheme/chez/zparen.ss`.
+- [ ] Edit `src/language.ts` and `src/store.ts`, so a project's features come from its language and its managers.
+- [ ] Edit `crates/zparen-core/tests/racket.rs`, `crates/zparen-core/tests/chez.rs`, and `e2e/ide.spec.ts`.
+
+**Build.**
+
+- [ ] Racket dependencies. Read `deps` and `build-deps` from `info.rkt` with `setup/getinfo` in the Racket server. The Dependencies panel lists them and marks the ones not installed.
+  - [ ] Install Dependencies runs `raco pkg install --auto --skip-installed` with the missing names. It downloads packages, so it runs only when the person clicks it.
+- [ ] Racket tests. Run Tests runs each project module's `test` submodule in the server and shows the passes and failures in the Tests panel. `raco test` is not in the minimal install, so the server runs the submodules itself.
+- [ ] Racket compiling. Load modules through the compilation manager (`compiler/cm`, in the base install), so a module that did not change loads from `compiled/` next time.
+- [ ] Chez libraries. Start Chez with the project folder, and its `src/` and `lib/` folders when they exist, in `library-directories`. With Akku, add `.akku/lib` as well.
+- [ ] Chez with Akku. When `Akku.manifest` exists, the Dependencies panel lists its dependencies, and Install Dependencies runs `akku install`. Without Akku installed, the panel names the install command.
+- [ ] Features. Racket gains `dependencies` and `tests`. Chez gains `dependencies` only in an Akku project. Common Lisp keeps every feature.
+
+**You see.**
+
+- [ ] In a Racket project, the Dependencies panel lists the packages from `info.rkt`, Install Dependencies installs the missing ones, and Run Tests shows the `rackunit` results.
+- [ ] In a Chez project, `main.ss` imports a library from `src/`. In an Akku project, the Dependencies panel lists the manifest's packages.
+
+**Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] `project.rs` tests find `RacketPkg` from `info.rkt` and `Akku` from `Akku.manifest`, and leave both out of Common Lisp projects.
+- [ ] `tests/racket.rs` reads the dependencies of a test `info.rkt`, runs a `test` submodule with a pass and a failure, and loads a module the second time from `compiled/`.
+- [ ] `tests/chez.rs` imports a library from `src/` and from `.akku/lib`.
+
+**Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Three lanes on this Mac.
+
+- [ ] Lane 1. Regression lane against trunk. Run the full Playwright suite. Pass when every earlier test still passes and the new ones pass.
+- [ ] Lane 2. Create a Racket project, add `rackunit-lib` to `build-deps`, and open the Dependencies panel. Save `racket-deps.png`. Pass when it lists `rackunit-lib` as not installed. Installing it downloads a package, so ask the operator before this lane installs anything.
+- [ ] Lane 3. Create a Chez project with a library in `src/`, and load `main.ss`. Save `chez-src.png`. Pass when the REPL runs the imported procedure.
+
+**Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
+
+- [ ] Metric. Time for Compile and Load File on a module that requires `racket`, the first and the second time.
+- [ ] Probe. Time it in `tests/racket.rs`, five runs.
+- [ ] Baseline. The L7 load, which compiles in memory each time.
+- [ ] Rule. The second load is faster than the L7 load. The Racket start stays under 3 seconds.
+
+**Review gate.** The operator reviews before merge.
+
+- [ ] Post the lane 2 and 3 screenshots in chat.
+- [ ] Stop at merge-ready. Wait for the operator's merge.
+
+**Merge.**
+
+- [ ] Second-opinion review done.
+- [ ] Rebased onto `main`.
+- [ ] The operator merges.
+
+## Document the languages and their runtime settings (L9)
+
+**Depends on.** L8.
 
 **Files.**
 
@@ -402,6 +467,7 @@ Racket CS without errortrace gives an error's context only as the module's top l
 
 - [ ] Add a Chez path and a Racket path to the Lisp settings, with the path found on start shown as a hint.
 - [ ] Document what each language supports and how to install Chez and Racket.
+- [ ] Document how ZParen manages a Racket package and a Chez project from L8.
 
 **You see.**
 
@@ -418,7 +484,7 @@ Racket CS without errortrace gives an error's context only as the module's top l
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. None. L8 changes settings and docs only.
+- [ ] Metric. None. L9 changes settings and docs only.
 - [ ] Probe. Skip.
 - [ ] Baseline. Skip.
 - [ ] Rule. Skip.
@@ -465,7 +531,7 @@ Racket error context without errortrace is coarse, as L7 confirmed. Interrupting
 
 **Split `Op` into generic and CL-only requests.** It changes the generated TypeScript protocol for no user gain. A Scheme server answers a CL-only request with `:abort`, and the UI hides the commands that send them.
 
-**Bundle Chez and Racket in the app now.** Chez is 5.4 MB and relocates well, so it can ship later. A copied Racket recompiles everything on each start unless its compiled tree is rebuilt for the new path, so it needs its own install step. L8 uses the runtimes on the path first.
+**Bundle Chez and Racket in the app now.** Chez is 5.4 MB and relocates well, so it can ship later. A copied Racket recompiles everything on each start unless its compiled tree is rebuilt for the new path, so it needs its own install step. L9 uses the runtimes on the path first.
 
 ## Appendix C. Risks
 
