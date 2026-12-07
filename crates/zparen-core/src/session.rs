@@ -220,7 +220,7 @@ pub fn find_chez() -> PathBuf {
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .chain(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].iter().map(PathBuf::from))
         .collect();
-    ["chez", "scheme"]
+    ["chez", "chezscheme", "scheme"]
         .iter()
         .flat_map(|name| dirs.iter().map(move |d| d.join(name)))
         .find(|p| p.is_file())

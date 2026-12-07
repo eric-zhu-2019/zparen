@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { autodocForm, formAtOrBefore, isComplete, packageAt, symbolAt, topLevelForms } from "./forms";
-import { COMMON_LISP } from "./syntax";
+import { COMMON_LISP, SCHEME } from "./syntax";
 
 const src = `(in-package :my-app)
 
@@ -52,6 +52,11 @@ describe("symbolAt", () => {
     expect(symbolAt(COMMON_LISP, t, t.indexOf("flatten"))?.name).toBe("alexandria:flatten");
     expect(symbolAt(COMMON_LISP, t, 3)?.name).toBe("mapcar");
     expect(symbolAt(COMMON_LISP, "(+ 1 22)", 6)).toBeNull();
+  });
+
+  it("reads brackets as part of a Common Lisp symbol, and as parentheses in Scheme", () => {
+    expect(symbolAt(COMMON_LISP, "(aref foo[1] 0)", 7)?.name).toBe("foo[1]");
+    expect(symbolAt(SCHEME, "(let ([x 1]) x)", 7)?.name).toBe("x");
   });
 });
 

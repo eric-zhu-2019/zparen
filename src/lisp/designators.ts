@@ -16,7 +16,7 @@ export type DesignatorToken = {
 
 export function designatorToken(syntax: Syntax, text: string, pos: number): DesignatorToken | null {
   let start = pos;
-  while (start > 0 && isSymbolChar(text[start - 1]) && text[start - 1] !== '"') start--;
+  while (start > 0 && isSymbolChar(text[start - 1], syntax) && text[start - 1] !== '"') start--;
   const inString = text[start - 1] === '"';
   const marker = inString ? "" : (/^#?:/.exec(text.slice(start, pos))?.[0] ?? "");
   if (!marker && !inString) return null;

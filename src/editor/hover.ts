@@ -49,8 +49,8 @@ export const lispHover = hoverTooltip(
     // K's box already shows a doc, and a warning's box says what matters more.
     if (view.state.field(docTip, false) || hoversDiagnostic(view.state, pos, side)) return null;
     const text = view.state.doc.toString();
-    if (!isSymbolChar(text[pos] ?? "") && !isSymbolChar(text[pos - 1] ?? "")) return null;
     const syntax = syntaxOf(view.state);
+    if (!isSymbolChar(text[pos] ?? "", syntax) && !isSymbolChar(text[pos - 1] ?? "", syntax)) return null;
     const node = formAt(parse(syntax, text), pos);
     if (node && node.kind !== "atom") return null;
     const sym = symbolAt(syntax, text, pos);

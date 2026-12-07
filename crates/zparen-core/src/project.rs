@@ -56,7 +56,7 @@ impl ProjectLanguage {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         let has = |exts: &[&str]| names.iter().any(|n| exts.iter().any(|x| n.ends_with(&format!(".{x}"))));
-        if has(&["asd", "lisp", "lsp", "cl"]) {
+        if has(&["asd", "lisp", "lsp", "cl"]) || has_asd(root) {
             ProjectLanguage::CommonLisp
         } else if names.iter().any(|n| n == "info.rkt") || has(&["rkt"]) {
             ProjectLanguage::Racket
@@ -489,6 +489,7 @@ mod tests {
         assert_eq!(at("lang-cl", &["app.asd", "src/main.lisp"]).language, ProjectLanguage::CommonLisp);
         assert_eq!(at("lang-cl-scm", &["app.asd", "tools/x.scm", "notes.rkt"]).language, ProjectLanguage::CommonLisp, "a system definition wins");
         assert_eq!(at("lang-qlot", &["qlfile", "main.rkt"]).language, ProjectLanguage::CommonLisp);
+        assert_eq!(at("lang-cl-deep", &["systems/app/app.asd", "bench.ss", "notes.rkt"]).language, ProjectLanguage::CommonLisp, "a system in a subfolder wins");
         assert_eq!(at("lang-cl-script", &["main.lisp", "build.scm"]).language, ProjectLanguage::CommonLisp, "Lisp source without a system stays Common Lisp");
         assert_eq!(at("lang-racket", &["info.rkt"]).language, ProjectLanguage::Racket);
         assert_eq!(at("lang-racket-src", &["src/main.rkt"]).language, ProjectLanguage::Racket);

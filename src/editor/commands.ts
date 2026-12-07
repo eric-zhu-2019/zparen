@@ -368,7 +368,8 @@ export async function lispCompletions(ctx: CompletionContext): Promise<Completio
   const { text, pos } = lisp;
   const syntax = syntaxOf(ctx.state);
   const token = designatorToken(syntax, text, pos);
-  if (token && (token.prefix.length >= 1 || ctx.explicit)) {
+  // Package and system names are Common Lisp's.
+  if (token && hasFeature("packages") && (token.prefix.length >= 1 || ctx.explicit)) {
     const r = await actions.lisp({ op: "designatorAt", text: token.form }).catch(() => null);
     if (ctx.aborted) return null;
     const kind = r?.kind === "text" ? r.text : null;
@@ -378,7 +379,7 @@ export async function lispCompletions(ctx: CompletionContext): Promise<Completio
     }
   }
   let from = pos;
-  while (from > 0 && isSymbolChar(text[from - 1])) from--;
+  while (from > 0 && isSymbolChar(text[from - 1], syntax)) from--;
   const prefix = text.slice(from, pos).replace(/^#'/, "");
   // A colon alone opens the list only for the keyword arguments of the call around it.
   const keyword = prefix.startsWith(":");

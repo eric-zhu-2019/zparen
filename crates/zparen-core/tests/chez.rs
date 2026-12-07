@@ -89,6 +89,13 @@ async fn chez_answers_each_request_of_the_swank_subset() {
     let Reply::Text { text } = run(c, Op::Macroexpand { form: "(when (> 1 0) 'yes)".into(), package: "CL-USER".into(), all: true }).await else { panic!() };
     assert!(text.starts_with("(if"), "{text}");
 
+    let names = ["define", "when", "car", "area", "nope"].map(String::from).to_vec();
+    let Reply::Names { items } = run(c, Op::ClassifySymbols { names, package: "CL-USER".into() }).await else { panic!() };
+    assert_eq!(items, ["special", "macro", "function", "function", ""]);
+
+    let big = tokio::time::timeout(Duration::from_secs(30), eval("(make-string 17000000 #\\a)").run(c)).await.expect("a reply too large for Swank still gets an answer");
+    assert!(big.is_err(), "{big:?}");
+
     let checked = run(c, Op::CheckText { text: "(define (g x) x)\n(oops".into(), package: "CL-USER".into(), file: None }).await;
     let Reply::Compiled { success: false, notes, .. } = checked else { panic!("{checked:?}") };
     assert_eq!(notes[0].location.as_ref().and_then(|l| l.offset), Some(17), "the note points at the unclosed form");
@@ -216,4 +223,84 @@ async fn the_mcp_eval_tool_shows_a_chez_error_with_its_frame_and_arguments() {
     tool("invoke_restart", serde_json::json!({"restart": 0})).await.unwrap();
     assert_eq!(tool("eval", serde_json::json!({"form": "(+ 1 2)"})).await.unwrap(), "Values:\n3");
     wb.stop().await;
+}
+
+async fn next_debug(events: &mut tokio::sync::broadcast::Receiver<Event>) -> zparen_core::swank::Debugger {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Debug(d) = events.recv().await.unwrap() {
+                break d;
+            }
+        }
+    })
+    .await
+    .expect("the debugger opens")
+}
+
+#[tokio::test]
+async fn an_import_of_rnrs_keeps_the_debugger_frames() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("chez starts");
+    let c = s.conn.clone();
+    let mut events = c.subscribe();
+    run(&c, Op::ReplEval { input: "(import (rnrs))".into(), package: "CL-USER".into() }).await;
+    run(&c, eval("(define (f x) (car x))")).await;
+    let pending = tokio::spawn({
+        let c = c.clone();
+        async move { eval("(f 5)").run(&c).await }
+    });
+    let dbg = next_debug(&mut events).await;
+    assert_eq!(dbg.frames.iter().map(|f| f.description.as_str()).collect::<Vec<_>>(), ["(f 5)"]);
+    let _ = Op::InvokeRestart { thread: dbg.thread, level: dbg.level, index: 0 }.run(&c).await;
+    let _ = pending.await;
+
+    run(&c, Op::ReplEval { input: "(library (mine) (export define) (import (except (chezscheme) define)) (define-syntax define (syntax-rules () [(_ n e) 'mine])))".into(), package: "CL-USER".into() }).await;
+    run(&c, Op::ReplEval { input: "(import (mine))".into(), package: "CL-USER".into() }).await;
+    assert_eq!(run(&c, eval("(define x 1)")).await, Reply::Evaluated { output: String::new(), value: "mine".into() }, "an imported define of the user's own stays");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_interrupt_stops_a_running_evaluation() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("chez starts");
+    let c = s.conn.clone();
+    let mut events = c.subscribe();
+    run(&c, eval("(define (spin n) (spin (+ n 1)))")).await;
+    for round in 0..2 {
+        let pending = tokio::spawn({
+            let c = c.clone();
+            async move { eval("(spin 0)").run(&c).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Op::Interrupt.run(&c).await.unwrap();
+        let dbg = next_debug(&mut events).await;
+        assert!(dbg.condition.contains("Interrupted"), "round {round}: {}", dbg.condition);
+        assert!(dbg.frames[0].description.starts_with("(spin "), "{:?}", dbg.frames);
+        let _ = Op::InvokeRestart { thread: dbg.thread, level: dbg.level, index: 0 }.run(&c).await;
+        let aborted = tokio::time::timeout(Duration::from_secs(5), pending).await.expect("the request returns").unwrap();
+        assert!(aborted.is_err());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    Op::Interrupt.run(&c).await.unwrap();
+    assert_eq!(run(&c, eval("(+ 1 2)")).await, Reply::Evaluated { output: String::new(), value: "3".into() }, "an interrupt while idle stops nothing later");
+    s.stop().await;
+}
+
+#[test]
+fn the_chez_server_exits_when_its_input_closes() {
+    if !find_chez().is_file() {
+        return;
+    }
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/scheme/chez/zparen.ss");
+    let mut child = std::process::Command::new(find_chez()).arg("--script").arg(script).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if child.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    panic!("the server still runs 5 s after stdin closed");
 }

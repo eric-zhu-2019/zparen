@@ -64,9 +64,9 @@ export function valuePlaces(syntax: Syntax, text: string, at: number, values: De
     }
     if (ch === '"') inString = true;
     else if (ch === ";") inComment = true;
-    else if (isSymbolChar(ch) && (i === 0 || !isSymbolChar(text[i - 1]))) {
+    else if (isSymbolChar(ch, syntax) && (i === 0 || !isSymbolChar(text[i - 1], syntax))) {
       let end = i;
-      while (end < around.to && isSymbolChar(text[end])) end++;
+      while (end < around.to && isSymbolChar(text[end], syntax)) end++;
       const value = wanted.get(text.slice(i, end).toLowerCase());
       if (value) {
         places.push({ pos: end, value });

@@ -1,9 +1,11 @@
 import type { AutodocArg } from "../protocol/AutodocArg";
 import type { Syntax } from "./syntax";
 
-const SYMBOL_CHAR = /[^\s()[\]'"`,;|#]/;
+const SYMBOL_CHAR = /[^\s()'"`,;|#]/;
 
-export function isSymbolChar(ch: string): boolean {
+/** Whether `ch` can be part of a symbol. Brackets can, except in a syntax that reads them as parentheses. */
+export function isSymbolChar(ch: string, syntax?: Syntax): boolean {
+  if (syntax?.squareBrackets && (ch === "[" || ch === "]")) return false;
   return SYMBOL_CHAR.test(ch) || ch === "#";
 }
 
@@ -109,8 +111,8 @@ export function packageAt(text: string, pos: number): string | null {
 export function symbolAt(syntax: Syntax, text: string, pos: number): (Range & { name: string }) | null {
   let from = pos;
   let to = pos;
-  while (from > 0 && isSymbolChar(text[from - 1])) from--;
-  while (to < text.length && isSymbolChar(text[to])) to++;
+  while (from > 0 && isSymbolChar(text[from - 1], syntax)) from--;
+  while (to < text.length && isSymbolChar(text[to], syntax)) to++;
   if (from === to) return null;
   const name = text.slice(from, to).replace(/^#'/, "");
   // In Scheme, + - and ... name procedures and syntax. Only a number is not a name.

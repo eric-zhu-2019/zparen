@@ -159,7 +159,7 @@ export const bindings: Binding[] = [
   { id: "abort", label: "Abort to top level", category: "Debugger", key: "q", scope: "elsewhere" },
 ];
 
-// A key whose feature the project's language lacks does nothing; an editor key falls through to the editor.
+// A key whose feature the project's language lacks falls through, as if it had no binding.
 for (const b of bindings) {
   const feature = b.feature;
   if (!feature || b.scope === "elsewhere") continue;
@@ -167,8 +167,9 @@ for (const b of bindings) {
     const run = b.run;
     b.run = (v) => hasFeature(feature) && run(v);
   } else {
-    const run = b.run;
+    const { run, when } = b;
     b.run = () => void (hasFeature(feature) && run());
+    b.when = () => hasFeature(feature) && (when?.() ?? true);
   }
 }
 

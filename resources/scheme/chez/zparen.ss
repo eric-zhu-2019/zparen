@@ -2,7 +2,12 @@
 ;; docs/multi-language.md on stdin and stdout, so the IDE talks to Chez as it
 ;; talks to SBCL. Run it as: chez --script zparen.ss [--no-debug-code]
 
-(define debug-code? (not (member "--no-debug-code" (command-line-arguments))))
+(define current-attachments
+  (guard (c [#t #f]) (eval '(lambda () (#%$current-attachments)))))
+
+;; Chez before 10 has no continuation attachments, so it runs without debug code.
+(define debug-code?
+  (and current-attachments (not (member "--no-debug-code" (command-line-arguments)))))
 (generate-inspector-information #t)
 (generate-procedure-source-information #t)
 
@@ -11,13 +16,15 @@
 (define protocol-in (standard-input-port))
 (define protocol-out (standard-output-port))
 
-(define (read-bytes n)
-  (let ([bv (get-bytevector-n protocol-in n)])
-    (if (or (eof-object? bv) (< (bytevector-length bv) n)) (exit 0) bv)))
-
+;; The next message, or the eof object once the IDE closes stdin.
 (define (recv)
-  (let ([n (string->number (utf8->string (read-bytes 6)) 16)])
-    (read (open-input-string (utf8->string (read-bytes n))))))
+  (call/cc
+    (lambda (k)
+      (define (read-bytes n)
+        (let ([bv (get-bytevector-n protocol-in n)])
+          (if (or (eof-object? bv) (< (bytevector-length bv) n)) (k (eof-object)) bv)))
+      (let ([n (string->number (utf8->string (read-bytes 6)) 16)])
+        (read (open-input-string (utf8->string (read-bytes n))))))))
 
 ;; Swank's reader is Common Lisp's: nil is the empty list and false, t is true,
 ;; and a string escapes only " and \.
@@ -45,6 +52,8 @@
 (define (send msg)
   (let* ([bv (string->utf8 (call-with-string-output-port (lambda (p) (put-sexp msg p))))]
          [n (number->string (bytevector-length bv) 16)])
+    (when (> (bytevector-length bv) #xFFFFFF)
+      (errorf 'send "the message is ~a bytes, more than the ~a that Swank allows" (bytevector-length bv) #xFFFFFF))
     (put-bytevector protocol-out (string->utf8 (string-append (make-string (- 6 (string-length n)) #\0) n)))
     (put-bytevector protocol-out bv)
     (flush-output-port protocol-out)))
@@ -72,9 +81,8 @@
 ;; arguments as a continuation attachment. Chez keeps no frame for a tail call
 ;; and no dead variable, so its own stack shows too little to debug. A tail call
 ;; replaces the caller's attachment, so loops still run in constant space.
-(when debug-code?
-  (for-each (lambda (form) (eval form env))
-    '((import (rename (only (chezscheme) define) (define %zparen-define)))
+(define debug-forms
+  '((import (rename (only (chezscheme) define) (define %zparen-define)))
       (define-syntax %zparen-args
         (syntax-rules ()
           [(_ ()) '()]
@@ -89,7 +97,27 @@
                  (vector '%zparen-frame 'name 'formals (%zparen-args formals))
                  (lambda () body0 body ...))))]
           [(_ name expr) (%zparen-define name expr)]
-          [(_ name) (%zparen-define name)])))))
+          [(_ name) (%zparen-define name)]))))
+
+(define (install-debug-code!) (for-each (lambda (form) (eval form env)) debug-forms))
+(when debug-code? (install-debug-code!))
+
+;; A top-level import of (rnrs) or (chezscheme) brings back their define. The
+;; debug define goes back in then, unless the import brought a define of its own.
+(define plain-env (copy-environment (scheme-environment) #t))
+(define (expansion-text form e)
+  (parameterize ([print-gensym #f] [interaction-environment e]) (format "~s" (expand form e))))
+(define (plain-define?)
+  (let ([probe '(define (%zparen-probe x) x)])
+    (guard (c [#t #f]) (string=? (expansion-text probe env) (expansion-text probe plain-env)))))
+
+;; Evaluates FORM, whose datum is DATUM, as user code.
+(define (user-eval form datum)
+  (call-with-values (lambda () (eval form env))
+    (lambda vals
+      (when (and debug-code? (pair? datum) (eq? (car datum) 'import) (plain-define?))
+        (install-debug-code!))
+      (apply values vals))))
 
 (define (internal-name? s)
   (let ([n (symbol->string s)])
@@ -99,7 +127,7 @@
 ;; (tag name formals arguments).
 (define (current-frames)
   (filter (lambda (a) (and (vector? a) (= (vector-length a) 4) (eq? (vector-ref a 0) '%zparen-frame)))
-          (#%$current-attachments)))
+          (current-attachments)))
 
 (define (flat-formals formals)
   (cond [(null? formals) '()]
@@ -143,7 +171,7 @@
     (lambda (form datum offset)
       (let ([name (defined-name datum)])
         (when name (note-definition! name where (+ base offset))))
-      (eval form env))))
+      (user-eval form datum))))
 
 (define (read-file path) (call-with-input-file path get-string-all))
 
@@ -222,7 +250,8 @@
 (define (lookup name)
   (let ([s (if (symbol? name) name (string->symbol name))])
     (cond [(top-level-bound? s env) (values s 'value (top-level-value s env))]
-          [(top-level-syntax? s env) (values s 'syntax #f)]
+          ;; top-level-syntax? is true of unbound names too.
+          [(memq s (environment-symbols env)) (values s 'syntax #f)]
           [else (values s #f #f)])))
 
 (define (arglist-of name)
@@ -296,6 +325,17 @@
   (let ([h (make-eq-hashtable)])
     (for-each (lambda (s) (hashtable-set! h s #t)) (environment-symbols (scheme-environment)))
     h))
+
+(define core-forms
+  '(quote quasiquote lambda case-lambda if set! begin define define-syntax let-syntax letrec-syntax import library))
+
+;; What each name names, as zparen::classify-symbols answers for semantic colors.
+(define (classify name)
+  (let-values ([(s kind v) (lookup name)])
+    (cond [(and (eq? kind 'syntax) (memq s core-forms)) "special"]
+          [(eq? kind 'syntax) "macro"]
+          [(and (eq? kind 'value) (procedure? v)) "function"]
+          [else ""])))
 
 (define (prefix? p s) (and (<= (string-length p) (string-length s)) (string=? p (substring s 0 (string-length p)))))
 
@@ -379,7 +419,7 @@
     (let loop ()
       (let ([form (read p)])
         (unless (eof-object? form)
-          (call-with-values (lambda () (eval form env))
+          (call-with-values (lambda () (user-eval form form))
             (lambda vals
               (flush-user-output)
               (for-each (lambda (v)
@@ -392,7 +432,7 @@
 (define (eval-and-grab-output text)
   (let* ([o (open-output-string)]
          [vals (call-with-values
-                 (lambda () (parameterize ([current-output-port o]) (eval (read (open-input-string text)) env)))
+                 (lambda () (parameterize ([current-output-port o]) (let ([form (read (open-input-string text))]) (user-eval form form))))
                  list)])
     (list (get-output-string o)
           (fold-right (lambda (v acc) (if (string=? acc "") (written v) (string-append (written v) "\n" acc)))
@@ -458,6 +498,7 @@
     (swank:sldb-abort . ,(lambda () (abort-level (and (pair? levels) (car levels))) 'nil))
     (swank:throw-to-toplevel . ,(lambda () (abort-level (and (pair? levels) (car (last-pair levels)))) 'nil))
     (zparen::check-text . ,check-text)
+    (zparen::classify-symbols . ,(lambda (names) (map classify names)))
     (swank:connection-info . ,(lambda () (list ':lisp-implementation (list ':type "Chez Scheme" ':version (scheme-version)))))))
 
 ;; A request's arguments as Swank writes them: quoted data, nil, and t.
@@ -473,7 +514,8 @@
       (unless done
         (set! done #t)
         (flush-user-output)
-        (send (list ':return outcome id))))
+        (guard (c [#t (send (list ':return (list ':abort (condition-text c)) id))])
+          (send (list ':return outcome id)))))
     (call/cc
       (lambda (abort)
         (dynamic-wind
@@ -493,9 +535,49 @@
           ;; A request left by an abort, its own or an outer one, still gets its reply.
           (lambda () (reply (list ':abort why))))))))
 
+;;; Incoming messages. With threads, a reader thread takes each message as it
+;;; comes, so :emacs-interrupt reaches an evaluation that is still running.
+
+(define-condition-type &interrupt &serious make-interrupt-condition interrupt-condition?)
+(define interrupt-pending #f)
+(define stdin-closed #f)
+(define next-message recv)
+
+(when (threaded?)
+  (let ([lock (make-mutex)] [ready (make-condition)] [queue '()])
+    (fork-thread
+      (lambda ()
+        (let loop ()
+          (let ([m (recv)])
+            (with-mutex lock
+              (cond [(eof-object? m) (set! stdin-closed #t)]
+                    [(and (pair? m) (eq? (car m) ':emacs-interrupt)) (set! interrupt-pending #t)]
+                    [else (set! queue (append queue (list m)))])
+              (condition-signal ready))
+            (unless (eof-object? m) (loop))))))
+    (set! next-message
+      (lambda ()
+        (with-mutex lock
+          (let wait ()
+            (cond [(pair? queue) (let ([m (car queue)]) (set! queue (cdr queue)) m)]
+                  [stdin-closed (eof-object)]
+                  [else (condition-wait ready lock) (wait)])))))
+    (timer-interrupt-handler
+      (lambda ()
+        (set-timer 10000)
+        ;; Only the main thread can end the process, so a closed stdin ends a running evaluation too.
+        (when stdin-closed (exit 0))
+        (when interrupt-pending
+          (set! interrupt-pending #f)
+          (raise-continuable (condition (make-interrupt-condition) (make-message-condition "Interrupted"))))))
+    (set-timer 10000)))
+
 (define (serve-one)
-  (let ([m (recv)])
+  (let ([m (next-message)])
+    (when (eof-object? m) (exit 0))
     (when (and (pair? m) (eq? (car m) ':emacs-rex) (= (length m) 5))
+      ;; An interrupt that came while nothing ran is for no evaluation.
+      (set! interrupt-pending #f)
       (serve-request (cadr m) (list-ref m 4)))))
 
 (let ()

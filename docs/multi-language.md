@@ -249,10 +249,12 @@ This plan adapts the multi-phase template to one local agent. There are no cloud
 **Build.**
 
 - [x] Write the Chez server. It speaks the Swank subset in Appendix E over stdin and stdout.
-- [x] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez` or `scheme` on the path or in the usual install folders, or `$ZPAREN_CHEZ`. A setting for the path comes in L8.
+- [x] Add `Runtime` to the session start, with `Sbcl` and `Chez`. Chez finds `chez`, `chezscheme`, or `scheme` on the path or in the usual install folders, or `$ZPAREN_CHEZ`. A setting for the path comes in L8.
 - [x] Send Chez errors as `:debug` events with frames, one `Abort` restart, frame locals, and evaluation in a frame.
 
-The frames do not come from the continuation inspector. Chez keeps no frame for a tail call and no dead variable, so `(f 5)` with `(define (f x) (car x))` shows no `f` and no `x`, even at `debug-level` 3. With debug code on, the server's `define` records each call's name and arguments as a continuation attachment, as Racket CS does for errortrace. A tail call replaces the caller's attachment, so loops still run in constant space. Locals are a procedure's arguments, not its `let` variables. Procedures in a `library` form use Chez's own `define` and show no frame.
+The frames do not come from the continuation inspector. Chez keeps no frame for a tail call and no dead variable, so `(f 5)` with `(define (f x) (car x))` shows no `f` and no `x`, even at `debug-level` 3. With debug code on, the server's `define` records each call's name and arguments as a continuation attachment, as Racket CS does for errortrace. A tail call replaces the caller's attachment, so loops still run in constant space. Locals are a procedure's arguments, not its `let` variables. Procedures in a `library` form use Chez's own `define` and show no frame. A top-level `import` of `(rnrs)` or `(chezscheme)` brings back their `define`, so the server puts its own back after each import, unless the import brought a different `define`. Chez before version 10 has no continuation attachments, so it runs without frames.
+
+With threads, a reader thread takes messages as they come. `:emacs-interrupt` sets a flag that a timer interrupt checks, so Interrupt stops a running evaluation and opens the debugger at `Interrupted`. A reply larger than Swank's 16 MB limit becomes `(:abort ...)` with the reason.
 
 `swank-macroexpand-1` returns the full expansion, because Chez has no one-step expander. The REPL does not read standard input, and output reaches the REPL in 4,096-character chunks or when the request ends.
 
@@ -545,5 +547,7 @@ The Scheme servers read and write Swank messages, a 6-digit hex byte length foll
 | `zparen::eval-in-frame-quietly` | `EvalInFrame` | yes | no |
 | `swank:invoke-nth-restart-for-emacs` | `InvokeRestart` | Abort only | Abort only |
 | `zparen::check-text` | `CheckText` | yes, read errors | yes, read errors |
+| `zparen::classify-symbols` | `ClassifySymbols` | yes | yes |
+| `:emacs-interrupt` (a message, not a call) | `Interrupt` | yes, with threads | yes |
 
 Output reaches the UI as `(:write-string text)`. An error sends `(:debug thread level (message type ()) (("ABORT" "Return to the REPL")) frames (ids))`, the shape `swank.rs` parses for SBCL.
