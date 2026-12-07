@@ -489,6 +489,8 @@ fn create_racket(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
         return Err(std::io::Error::other(format!("{} already exists", root.display())));
     }
     std::fs::create_dir_all(&root)?;
+    // Racket compiles modules into compiled/ folders beside them.
+    std::fs::write(root.join(".gitignore"), "compiled/\n")?;
     std::fs::write(
         root.join("info.rkt"),
         format!(
@@ -658,6 +660,7 @@ mod tests {
         let root = create(&parent, "racket-zen", NewDeps::Ocicl, NewLanguage::Racket).unwrap();
         assert_eq!(Project::detect(&root).language, ProjectLanguage::Racket);
         assert!(root.join("info.rkt").is_file() && !root.join("racket-zen.asd").exists());
+        assert_eq!(std::fs::read_to_string(root.join(".gitignore")).unwrap(), "compiled/\n");
         assert!(create(&parent, "racket-zen", NewDeps::Quicklisp, NewLanguage::Racket).is_err(), "an existing folder is left alone");
         let racket = crate::session::find_racket();
         if !racket.is_file() {

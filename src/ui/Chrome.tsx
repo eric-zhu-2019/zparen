@@ -422,7 +422,7 @@ export function NewProjectDialog({ onClose, course: startAsCourse = false }: { o
             : language === "chez"
               ? "Creates main.ss and the library it imports, beside it in the project folder."
               : language === "racket"
-                ? "Creates main.rkt and info.rkt in the project folder."
+                ? "Creates main.rkt, info.rkt, and a .gitignore for compiled/ in the project folder."
               : "Creates an ASDF system with src/, a test system, and an executable build target."}
         </div>
         {error && <div className="error">{error}</div>}
