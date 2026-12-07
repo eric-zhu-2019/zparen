@@ -19,6 +19,7 @@ import type { NewDeps } from "./protocol/NewDeps";
 import type { NewLanguage } from "./protocol/NewLanguage";
 import type { Note } from "./protocol/Note";
 import { useSettings } from "./settings";
+import { languageOf } from "./language";
 import type { SystemInfo } from "./protocol/SystemInfo";
 import { addDependency as addDep, removeDependency as removeDep } from "./lisp/asd";
 import { definitionOf, definitions } from "./lisp/tree";
@@ -33,6 +34,7 @@ import {
   emptyPanes,
   get,
   hasFeature,
+  projectLanguage,
   settlePanes,
   set,
   lispVersionLabel,
@@ -928,6 +930,13 @@ export function flash(text: string, tone: "info" | "error" = "info") {
 /** Source the image compiles: .lisp files, and Coalton's .ct and .coal files, which are Lisp syntax. */
 const isLispSource = (path: string) => /\.(lisp|ct|coal)$/.test(path);
 
+/** Whether the running program reads PATH: Lisp source for SBCL, or the Scheme files of a Chez or Racket project. */
+const checkable = (path: string) => {
+  if (isLispSource(path)) return true;
+  const language = languageOf(path);
+  return !!language && language.runtime !== "Lisp" && language.runtime === projectLanguage().runtime;
+};
+
 /**
  * Compiles, in file order, the top-level forms of `text` that Lisp does not
  * have, so Lisp keeps up with the file without recompiling all of it. Lisp has
@@ -1007,7 +1016,7 @@ export function readOnlyFile(path: string) {
  * loaded, and the compiler's warnings replace the file's notes.
  */
 export function checkSoon(path: string, delay = 600) {
-  if (!useSettings.getState().liveCheck || !isLispSource(path) || !inProject(path) || get().status.session.state !== "ready") return;
+  if (!useSettings.getState().liveCheck || !checkable(path) || !inProject(path) || get().status.session.state !== "ready") return;
   clearTimeout(checkTimers.get(path));
   checkTimers.set(path, setTimeout(() => void checkNow(path), delay));
 }

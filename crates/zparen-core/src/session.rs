@@ -256,6 +256,18 @@ pub enum StartError {
     Connect(std::io::Error),
     #[error("{lisp} did not answer. Output:\n{output}")]
     NoAnswer { lisp: &'static str, output: String },
+    #[error("{lisp} was not found at {path}. Install it with {install}, or set its path in Settings ▸ Lisp.")]
+    Missing { lisp: &'static str, path: String, install: &'static str },
+}
+
+/// The command that installs a Scheme runtime on this system.
+fn install_command(runtime: Runtime) -> &'static str {
+    match (runtime, cfg!(target_os = "macos")) {
+        (Runtime::Racket, true) => "brew install minimal-racket",
+        (Runtime::Racket, false) => "sudo apt install racket",
+        (_, true) => "brew install chezscheme",
+        (_, false) => "sudo apt install chezscheme",
+    }
 }
 
 pub struct Session {
@@ -302,7 +314,12 @@ impl Session {
             }
         }
         cmd.current_dir(&cfg.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        let mut child = cmd.spawn().map_err(|source| StartError::Spawn { sbcl: program.display().to_string(), source })?;
+        let mut child = cmd.spawn().map_err(|source| match source.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+                StartError::Missing { lisp, path: program.display().to_string(), install: install_command(cfg.runtime) }
+            }
+            _ => StartError::Spawn { sbcl: program.display().to_string(), source },
+        })?;
         let conn = Connection::over(child.stdout.take().expect("piped stdout"), child.stdin.take().expect("piped stdin"));
         let tail = Tail::default();
         let stderr = BufReader::new(child.stderr.take().expect("piped stderr")).lines();

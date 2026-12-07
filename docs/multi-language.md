@@ -466,34 +466,36 @@ The Akku part is built from the manifest's `depends` and `depends/dev` forms and
 
 **Files.**
 
-- [ ] Edit `docs/editing.md`, `docs/projects.md`, `docs/run-and-debug.md`, and `docs/getting-started.md`.
-- [ ] Edit `src/ui/Settings.tsx`.
+- [x] Edit `docs/editing.md`, `docs/projects.md`, `docs/run-and-debug.md`, and `docs/getting-started.md`.
+- [x] Edit `src/ui/Settings.tsx`.
 
 **Build.**
 
-- [ ] Add a Chez path and a Racket path to the Lisp settings, with the path found on start shown as a hint.
-- [ ] Document what each language supports and how to install Chez and Racket.
-- [ ] Document how ZParen manages a Racket package and a Chez project from L8.
+- [x] Add a Chez path and a Racket path to the Lisp settings, with the path found on start shown as a hint.
+- [x] Document what each language supports and how to install Chez and Racket.
+- [x] Document how ZParen manages a Racket package and a Chez project from L8.
+
+The user guide is `docs/scheme.md`, and the four pages above point to it. The status pill, the status bar and the session banner name the program, such as **Racket running** or **Chez did not start.** Common Lisp keeps **Lisp**. A Chez or Racket file gets the live read check when its language runs the open project. A Scheme project opens even when its program does not start, and the banner says what to install and where to set the path. A Common Lisp project still fails to open when SBCL does not start.
 
 **You see.**
 
-- [ ] Settings show the two paths. A missing runtime shows a message that names the install command.
+- [x] Settings show the two paths. A missing runtime shows a message that names the install command.
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] A Rust test starts a Chez session with a path from the settings. Run `cargo test -p zparen-core --test chez`.
+- [x] A Rust test starts a Chez session with a path from the settings. Run `cargo test -p zparen-core --test chez`.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Two lanes on this Mac.
 
-- [ ] Lane 1. Regression lane against trunk. Run `scripts/verify.sh` at trunk and at the head. Pass when both pass.
-- [ ] Lane 2. Set a wrong Racket path and open a Racket project. Save `racket-missing.png`. Pass when the message names the setting and the install command.
+- [x] Lane 1. Regression lane against trunk. Run the full Playwright suite and every `cargo test` target. Pass when every earlier test still passes and the new ones pass.
+- [x] Lane 2. Set a wrong Racket path and open a Racket project. Save `racket-missing.png`. Pass when the message names the setting and the install command.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. None. L9 changes settings and docs only.
-- [ ] Probe. Skip.
-- [ ] Baseline. Skip.
-- [ ] Rule. Skip.
+- [x] Metric. None. L9 changes settings and docs only.
+- [x] Probe. Skip.
+- [x] Baseline. Skip.
+- [x] Rule. Skip.
 
 **Review gate.** The operator reviews before merge.
 

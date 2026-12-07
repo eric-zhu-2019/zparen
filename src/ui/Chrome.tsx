@@ -20,6 +20,7 @@ export function TitleBar() {
   const hasPackages = useStore((s) => hasFeature("packages", s));
   const inspector = useStore((s) => hasFeature("inspector", s));
   const state = status.session.state;
+  const runtime = projectLanguage({ status }).runtime;
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => (document.hasFocus() ? delete root.dataset.inactive : (root.dataset.inactive = ""));
@@ -41,19 +42,19 @@ export function TitleBar() {
       )}
       <button
         className="status-pill"
-        title={status.session.state === "failed" || status.session.state === "exited" ? status.session.message : "Restart Lisp"}
+        title={status.session.state === "failed" || status.session.state === "exited" ? status.session.message : `Restart ${runtime}`}
         onClick={actions.restartSession}
       >
         <span className={`dot ${state === "exited" ? "failed" : state}`} />
         {state === "ready"
           ? status.session.image
-            ? "Lisp running · startup image"
-            : "Lisp running"
+            ? `${runtime} running · startup image`
+            : `${runtime} running`
           : state === "starting"
-            ? "Lisp starting…"
+            ? `${runtime} starting…`
             : state === "failed"
-              ? "Lisp failed to start"
-              : "Lisp stopped"}
+              ? `${runtime} failed to start`
+              : `${runtime} stopped`}
       </button>
       {status.project && <ImageChip />}
       <span className="spacer" data-tauri-drag-region />

@@ -339,3 +339,28 @@ async fn a_chez_project_imports_libraries_from_src_and_akku() {
     }
     wb.stop().await;
 }
+
+#[tokio::test]
+async fn the_chez_path_comes_from_the_settings() {
+    let Some(_) = config() else { return };
+    let root = std::env::temp_dir().join(format!("zparen-chez-path-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join(if "chez" == "chez" { "main.ss" } else { "main.rkt" }), "").unwrap();
+    let mut cfg = SessionConfig::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources"));
+    // Options are saved in the data folder, so the test uses its own.
+    cfg.data_dir = root.join("data");
+    let wb = Workbench::new(cfg);
+    let mut options = zparen_core::workbench::LispOptions::default();
+    options.chez = "/no/such/chez".into();
+    wb.handle(Request::SetLispOptions { options: options.clone() }).await.unwrap();
+    let _ = wb.handle(Request::OpenProject { root: root.display().to_string() }).await;
+    let state = wb.status().await.session;
+    let SessionState::Failed { message } = state else { panic!("{state:?}") };
+    assert!(message.contains("/no/such/chez") && message.contains("Settings ▸ Lisp") && message.contains("install"), "{message}");
+
+    options.chez = find_chez().display().to_string();
+    wb.handle(Request::SetLispOptions { options }).await.unwrap();
+    wb.handle(Request::RestartSession).await.unwrap();
+    assert!(matches!(wb.status().await.session, SessionState::Ready { .. }), "{:?}", wb.status().await.session);
+    wb.stop().await;
+}

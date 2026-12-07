@@ -19,4 +19,12 @@ heapMb: number,
 /**
  * Compile development code for debugging (debug 3): locals and stepping work, tail calls stay.
  */
-debugCode: boolean, };
+debugCode: boolean, 
+/**
+ * The Chez Scheme program; empty looks on PATH and in the usual install folders.
+ */
+chez: string, 
+/**
+ * The Racket program; empty looks on PATH and in the usual install folders.
+ */
+racket: string, };

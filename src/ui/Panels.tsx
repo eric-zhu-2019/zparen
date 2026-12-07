@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as actions from "../actions";
-import { activeDebugger, hasFeature, lispVersionLabel, set, useStore, type State } from "../store";
+import { activeDebugger, hasFeature, lispVersionLabel, projectLanguage, set, useStore, type State } from "../store";
 import { Chat } from "./Chat";
 import { DebuggerPanel } from "./Debugger";
 import { DocsPanel } from "./Docs";
@@ -188,13 +188,14 @@ function Problems() {
 /** Says when Lisp died or failed to start, why, and offers to start it again. */
 function SessionBanner() {
   const session = useStore((s) => s.status.session);
+  const runtime = useStore((s) => projectLanguage(s).runtime);
   const [details, setDetails] = useState(false);
   if (session.state !== "exited" && session.state !== "failed") return null;
   const [first, ...rest] = session.message.split("\n");
   return (
     <div className="session-banner" role="alert" data-testid="session-banner">
       <div className="session-banner-row">
-        <strong>{session.state === "exited" ? "Lisp stopped." : "Lisp did not start."}</strong>
+        <strong>{session.state === "exited" ? `${runtime} stopped.` : `${runtime} did not start.`}</strong>
         <span className="session-banner-why">{first}</span>
         <span className="grow" />
         {rest.length > 0 && (
@@ -203,7 +204,7 @@ function SessionBanner() {
           </button>
         )}
         <button className="btn primary" onClick={actions.restartSession}>
-          Restart Lisp
+          Restart {runtime}
         </button>
       </div>
       {details && <pre className="session-banner-output">{rest.join("\n")}</pre>}
@@ -308,6 +309,7 @@ export function BottomPanel() {
 
 export function StatusBar() {
   const status = useStore((s) => s.status.session);
+  const runtime = useStore((s) => projectLanguage(s).runtime);
   const hint = useStore((s) => s.hint);
   const vimMode = useStore((s) => s.vimMode);
   const chord = useStore((s) => s.chord);
@@ -355,12 +357,12 @@ export function StatusBar() {
         {status.state === "ready"
           ? lispVersionLabel(status.version)
           : status.state === "failed"
-            ? "Lisp failed to start"
+            ? `${runtime} failed to start`
             : status.state === "exited"
-              ? "Lisp stopped"
+              ? `${runtime} stopped`
               : status.state === "starting"
-                ? "Lisp starting…"
-                : "Lisp stopped"}
+                ? `${runtime} starting…`
+                : `${runtime} stopped`}
       </span>
     </footer>
   );

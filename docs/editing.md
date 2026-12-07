@@ -72,6 +72,9 @@ selected. Ctrl+L opens the assistant, so Ctrl+K clears the REPL.
 
 ## Structure
 
+In Chez Scheme and Racket files, `[` and `]` are parentheses and `#;` comments
+out the next form. [Chez Scheme and Racket](scheme.md#edit) has the rest.
+
 Parinfer keeps parentheses balanced as you type, and typing `(` or `"` over
 a selection wraps it. The structural commands move code by whole forms:
 slurp, barf, raise, splice, kill, transpose, split, and join.

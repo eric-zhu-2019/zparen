@@ -3197,4 +3197,45 @@ test("a Chez project imports a library from its src folder", async ({ page }) =>
   await replEval(page, "(area 2 3)");
   await expect(page.locator(".repl-buffer .cm-line", { hasText: /^6$/ })).toBeVisible();
   await save("chez-src.png");
+
+  writeFileSync(join(root, "broken.ss"), "(define (f) #\\bogus)\n");
+  await page.getByTestId("file-tree").getByText("broken.ss").click();
+  await expect(page.locator(".editor-host .cm-lintRange-error"), "Chez's read error marks the file as you type").toHaveCount(1);
+});
+
+test("a wrong Racket path in Settings shows what to install and where to set it", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByTestId("settings");
+  await settings.getByRole("button", { name: "Lisp", exact: true }).click();
+  await expect(settings, "the paths found on start show as hints").toContainText(/Using \/\S+racket\./);
+  const path = settings.getByRole("textbox", { name: "Racket program" });
+  await path.fill("/nonexistent/racket");
+  await path.blur();
+  await expect(settings).toContainText("No racket found. Install it with brew install minimal-racket, or choose the program.");
+  await save("racket-settings.png");
+  await settings.getByRole("button", { name: "Done" }).click();
+
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-missing");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  const banner = page.getByTestId("session-banner");
+  await expect(banner).toContainText("Racket did not start.");
+  await expect(banner).toContainText("Racket was not found at /nonexistent/racket. Install it with brew install minimal-racket, or set its path in Settings ▸ Lisp.");
+  await expect(page.locator(".status-pill")).toHaveText("Racket failed to start");
+  await save("racket-missing.png");
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Lisp", exact: true }).click();
+  await path.fill("");
+  await path.blur();
+  await expect(settings).toContainText(/Using \/\S+racket\./);
+  await settings.getByRole("button", { name: "Done" }).click();
+  await page.locator(".status-pill").click();
+  await expect(page.locator(".status-pill"), "an empty path finds Racket again").toHaveText("Racket running");
 });

@@ -145,11 +145,15 @@ pub struct LispOptions {
     pub heap_mb: u32,
     /// Compile development code for debugging (debug 3): locals and stepping work, tail calls stay.
     pub debug_code: bool,
+    /// The Chez Scheme program; empty looks on PATH and in the usual install folders.
+    pub chez: String,
+    /// The Racket program; empty looks on PATH and in the usual install folders.
+    pub racket: String,
 }
 
 impl Default for LispOptions {
     fn default() -> Self {
-        LispOptions { sbcl: String::new(), load_userinit: false, heap_mb: 0, debug_code: true }
+        LispOptions { sbcl: String::new(), load_userinit: false, heap_mb: 0, debug_code: true, chez: String::new(), racket: String::new() }
     }
 }
 
@@ -193,7 +197,8 @@ pub enum Response {
     Hyperspec { installed: bool, page: Option<String>, name: Option<String> },
     /// The saved options, and the sbcl they find, if any.
     #[serde(rename_all = "camelCase")]
-    LispOptions { options: LispOptions, sbcl: Option<String> },
+    /// The options and each program found with them, none when it is not there.
+    LispOptions { options: LispOptions, sbcl: Option<String>, chez: Option<String>, racket: Option<String> },
     #[serde(rename_all = "camelCase")]
     Image { image: Option<ImageInfo> },
     /// None when the file is untracked or not in a repository.
@@ -389,6 +394,12 @@ impl Workbench {
         } else {
             cfg.sbcl = PathBuf::from(o.sbcl.trim());
             cfg.sbcl_home = None;
+        }
+        if !o.chez.trim().is_empty() {
+            cfg.chez = PathBuf::from(o.chez.trim());
+        }
+        if !o.racket.trim().is_empty() {
+            cfg.racket = PathBuf::from(o.racket.trim());
         }
         cfg.load_userinit = o.load_userinit;
         cfg.dynamic_space_mb = (o.heap_mb > 0).then_some(o.heap_mb);
@@ -902,8 +913,9 @@ impl Workbench {
             }
             Request::LispOptions => {
                 let options = self.options.lock().unwrap().clone();
-                let sbcl = self.configured().sbcl;
-                Ok(Response::LispOptions { options, sbcl: sbcl.is_file().then(|| sbcl.display().to_string()) })
+                let cfg = self.configured();
+                let found = |p: &Path| p.is_file().then(|| p.display().to_string());
+                Ok(Response::LispOptions { options, sbcl: found(&cfg.sbcl), chez: found(&cfg.chez), racket: found(&cfg.racket) })
             }
             Request::SetLispOptions { options } => {
                 std::fs::create_dir_all(&self.config.data_dir).map_err(|e| e.to_string())?;
@@ -975,7 +987,13 @@ impl Workbench {
             inner.project = Some(project.clone());
             inner.watcher = Some(watcher);
         }
-        self.start().await?;
+        // A Scheme project opens even when its runtime does not start; the
+        // session's failed state says why and how to fix it.
+        if let Err(e) = self.start().await
+            && project.language == ProjectLanguage::CommonLisp
+        {
+            return Err(e);
+        }
         Ok(Response::Project { project })
     }
 

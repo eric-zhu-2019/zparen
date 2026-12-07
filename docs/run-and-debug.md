@@ -4,6 +4,9 @@ ZParen keeps one SBCL running for the project. Everything on this page works
 in that live image, so a fix you make while the debugger is open applies to
 the call that failed.
 
+A Chez Scheme or Racket project runs on Chez Scheme or Racket instead, with
+fewer tools. [Chez Scheme and Racket](scheme.md#run-and-debug) lists them.
+
 ![The REPL beside the debugger, with its restarts and backtrace, and the inspector on the right](screenshots/debugger.png)
 
 ## REPL and inspector

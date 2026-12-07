@@ -13,6 +13,11 @@ dependencies from Quicklisp, or from ocicl with each version pinned in
 `ocicl.csv`.
 To use ocicl, run `brew install ocicl` and `ocicl setup` once.
 
+New Project also creates Chez Scheme and Racket projects. They have no ASDF
+system, and the rest of this page is about Common Lisp projects.
+[Chez Scheme and Racket](scheme.md#projects) explains their libraries,
+packages and tests.
+
 ## Dependencies
 
 ZParen finds the dependency manager from the files in the project root:
