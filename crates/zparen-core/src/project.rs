@@ -447,61 +447,136 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     Ok(root)
 }
 
-/// Creates a Chez Scheme project: `main.ss`, which imports the library in `NAME.sls`.
-/// Chez finds the library from the project folder, in the terminal and in ZParen alike.
-fn create_chez(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+/// Writes FILES under a new folder PARENT/NAME, and leaves an existing folder alone.
+fn write_project(parent: &Path, name: &str, files: &[(String, String)]) -> std::io::Result<PathBuf> {
     let root = parent.join(name);
     if root.exists() {
         return Err(std::io::Error::other(format!("{} already exists", root.display())));
     }
-    std::fs::create_dir_all(&root)?;
-    std::fs::write(
-        root.join(format!("{name}.sls")),
-        format!(
-            r#"(library ({name})
+    for (path, body) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(&root))?;
+        std::fs::write(path, body)?;
+    }
+    Ok(root)
+}
+
+/// Creates a Chez Scheme project: the program `main.ss`, the library `(NAME)` in
+/// `src/`, a test script, and a Makefile that runs both with `src/` on the library path.
+fn create_chez(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    write_project(
+        parent,
+        name,
+        &[
+            (
+                format!("src/{name}.sls"),
+                format!(
+                    r#"(library ({name})
   (export greet)
   (import (rnrs))
 
   (define (greet name)
     (string-append "Hello, " name "!")))
 "#
-        ),
-    )?;
-    std::fs::write(
-        root.join(main_file(NewLanguage::Chez)),
-        format!(
-            r#"(import (rnrs) ({name}))
+                ),
+            ),
+            (
+                main_file(NewLanguage::Chez).into(),
+                format!(
+                    r#"(import (rnrs) ({name}))
 
 (display (greet "world"))
 (newline)
 "#
-        ),
-    )?;
-    Ok(root)
+                ),
+            ),
+            (
+                "tests/run.ss".into(),
+                format!(
+                    r#"(import (rnrs) ({name}))
+
+(define failures 0)
+
+(define (check name actual expected)
+  (unless (equal? actual expected)
+    (set! failures (+ failures 1))
+    (display "FAIL ")
+    (display name)
+    (display ": expected ")
+    (write expected)
+    (display ", got ")
+    (write actual)
+    (newline)))
+
+(check "greet" (greet "Chez") "Hello, Chez!")
+
+(if (zero? failures)
+    (begin (display "All tests passed.") (newline))
+    (error 'tests "tests failed" failures))
+"#
+                ),
+            ),
+            (
+                "Makefile".into(),
+                "CHEZ ?= $(shell command -v chez || command -v chezscheme || command -v scheme)\n\n\
+                 run:\n\t$(CHEZ) --libdirs src --script main.ss\n\n\
+                 test:\n\t$(CHEZ) --libdirs src --script tests/run.ss\n\n\
+                 .PHONY: run test\n"
+                    .into(),
+            ),
+            // Chez writes compiled libraries as .so files, and whole programs as .wpo files.
+            (".gitignore".into(), "*.so\n*.wpo\n".into()),
+            (
+                "README.md".into(),
+                format!(
+                    r#"# {name}
+
+A Chez Scheme program and its library.
+
+- `main.ss` is the program.
+- `src/{name}.sls` is the library `({name})`.
+- `tests/run.ss` tests the library.
+
+## Run
+
+    make run
+
+This runs `chez --libdirs src --script main.ss`. Some systems name the program
+`scheme` or `chezscheme`. Set `CHEZ` to choose it, as in `make run CHEZ=scheme`.
+
+## Test
+
+    make test
+"#
+                ),
+            ),
+        ],
+    )
 }
 
-/// Creates a Racket project: `main.rkt`, a module with a main submodule, and the
-/// `info.rkt` that lets `raco pkg install` install the folder as a package.
+/// Creates a Racket package: `main.rkt`, a module with a main submodule, a rackunit
+/// test in `tests/`, and the `info.rkt` that lets `raco pkg install` install the folder.
 fn create_racket(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
-    let root = parent.join(name);
-    if root.exists() {
-        return Err(std::io::Error::other(format!("{} already exists", root.display())));
-    }
-    std::fs::create_dir_all(&root)?;
-    // Racket compiles modules into compiled/ folders beside them.
-    std::fs::write(root.join(".gitignore"), "compiled/\n")?;
-    std::fs::write(
-        root.join("info.rkt"),
-        format!(
-            r#"#lang info
+    write_project(
+        parent,
+        name,
+        &[
+            (
+                "info.rkt".into(),
+                format!(
+                    r#"#lang info
 (define collection "{name}")
 (define deps '("base"))
+(define build-deps '("rackunit-lib"))
+(define pkg-desc "{name}")
+(define version "0.1.0")
 "#
-        ),
-    )?;
-    std::fs::write(
-        root.join(main_file(NewLanguage::Racket)),
-        r#"#lang racket/base
+                ),
+            ),
+            (
+                main_file(NewLanguage::Racket).into(),
+                format!(
+                    r#"#lang racket/base
 
 (provide greet)
 
@@ -509,10 +584,66 @@ fn create_racket(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
   (string-append "Hello, " name "!"))
 
 (module+ main
-  (displayln (greet "world")))
-"#,
-    )?;
-    Ok(root)
+  (require racket/cmdline)
+  (define who (make-parameter "world"))
+  (command-line
+   #:program "{name}"
+   #:once-each
+   [("-n" "--name") name "Who to greet" (who name)]
+   #:args ()
+   (displayln (greet (who)))))
+"#
+                ),
+            ),
+            // The tests are in their own module, so main.rkt loads without rackunit installed.
+            (
+                "tests/main-test.rkt".into(),
+                r#"#lang racket/base
+
+(module+ test
+  (require rackunit "../main.rkt")
+
+  (test-case "greet"
+    (check-equal? (greet "Racket") "Hello, Racket!")))
+"#
+                .into(),
+            ),
+            // Racket compiles modules into compiled/ folders beside them, and raco setup writes doc/.
+            (".gitignore".into(), "compiled/\n/doc/\n.DS_Store\n*~\n".into()),
+            (
+                "README.md".into(),
+                format!(
+                    r#"# {name}
+
+A Racket package.
+
+- `main.rkt` is the package's module. Its `main` submodule is the program.
+- `tests/main-test.rkt` tests it with rackunit.
+- `info.rkt` names the packages it needs.
+
+## Run
+
+    racket main.rkt
+    racket main.rkt --name Racket
+
+## Test
+
+    raco pkg install --auto rackunit-lib
+    raco test tests
+
+The first command is needed once, when rackunit is not installed.
+
+## Install
+
+    raco pkg install --auto
+
+This installs the folder as the `{name}` collection, so other code can
+`(require {name})`.
+"#
+                ),
+            ),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -636,39 +767,67 @@ mod tests {
     }
 
     #[test]
-    fn a_chez_project_is_a_program_and_a_library_that_chez_runs() {
+    fn a_chez_project_is_a_program_a_library_and_tests_that_chez_runs() {
         let parent = tmp("create-chez");
         // Chez has no dependency manager, so the choice of one is not checked.
         let root = create(&parent, "chez-zen", NewDeps::Ocicl, NewLanguage::Chez).unwrap();
         assert_eq!(Project::detect(&root).language, ProjectLanguage::Chez);
-        assert!(!root.join("chez-zen.asd").exists() && !root.join("src").exists());
+        for file in ["main.ss", "src/chez-zen.sls", "tests/run.ss", "Makefile", ".gitignore", "README.md"] {
+            assert!(root.join(file).is_file(), "{file}");
+        }
+        assert!(!root.join("chez-zen.asd").exists());
         assert!(create(&parent, "chez-zen", NewDeps::Quicklisp, NewLanguage::Chez).is_err(), "an existing folder is left alone");
         let chez = crate::session::find_chez();
         if !chez.is_file() {
             eprintln!("skipped running main.ss: Chez Scheme is not installed");
             return;
         }
-        let out = std::process::Command::new(chez).args(["--script", "main.ss"]).current_dir(&root).output().unwrap();
+        let run = |script: &str| std::process::Command::new(&chez).args(["--libdirs", "src", "--script", script]).current_dir(&root).output().unwrap();
+        let out = run("main.ss");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
+        let out = run("tests/run.ss");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "All tests passed.\n");
+        let out = std::process::Command::new("make").args(["test", &format!("CHEZ={}", chez.display())]).current_dir(&root).output().unwrap();
+        assert!(out.status.success(), "the Makefile runs the tests: {}", String::from_utf8_lossy(&out.stderr));
+        std::fs::write(root.join("src/chez-zen.sls"), std::fs::read_to_string(root.join("src/chez-zen.sls")).unwrap().replace("!\"", "\"")).unwrap();
+        let out = run("tests/run.ss");
+        assert!(!out.status.success(), "a failed check fails the run");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("FAIL greet: expected \"Hello, Chez!\", got \"Hello, Chez\""));
     }
 
     #[test]
-    fn a_racket_project_is_a_package_whose_main_module_racket_runs() {
+    fn a_racket_project_is_a_package_whose_main_module_and_tests_racket_runs() {
         let parent = tmp("create-racket");
         let root = create(&parent, "racket-zen", NewDeps::Ocicl, NewLanguage::Racket).unwrap();
-        assert_eq!(Project::detect(&root).language, ProjectLanguage::Racket);
-        assert!(root.join("info.rkt").is_file() && !root.join("racket-zen.asd").exists());
-        assert_eq!(std::fs::read_to_string(root.join(".gitignore")).unwrap(), "compiled/\n");
+        let project = Project::detect(&root);
+        assert_eq!(project.language, ProjectLanguage::Racket);
+        assert!(project.managers.iter().any(|m| matches!(m, DepManager::Raco { .. })), "{:?}", project.managers);
+        for file in ["main.rkt", "info.rkt", "tests/main-test.rkt", ".gitignore", "README.md"] {
+            assert!(root.join(file).is_file(), "{file}");
+        }
+        assert!(std::fs::read_to_string(root.join(".gitignore")).unwrap().starts_with("compiled/\n"));
+        assert!(!root.join("racket-zen.asd").exists());
         assert!(create(&parent, "racket-zen", NewDeps::Quicklisp, NewLanguage::Racket).is_err(), "an existing folder is left alone");
         let racket = crate::session::find_racket();
         if !racket.is_file() {
             eprintln!("skipped running main.rkt: Racket is not installed");
             return;
         }
-        let out = std::process::Command::new(racket).arg("main.rkt").current_dir(&root).output().unwrap();
+        let run = |args: &[&str]| std::process::Command::new(&racket).args(args).current_dir(&root).output().unwrap();
+        let out = run(&["main.rkt"]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
+        let out = run(&["main.rkt", "--name", "Racket"]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, Racket!\n");
+        let rackunit = run(&["-e", "(require rackunit)"]).status.success();
+        if !rackunit {
+            eprintln!("skipped running the tests: rackunit is not installed");
+            return;
+        }
+        let out = run(&["-l", "racket/base", "-e", "(dynamic-require '(submod \"tests/main-test.rkt\" test) #f)"]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

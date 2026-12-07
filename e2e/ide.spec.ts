@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KEY, MAC, shown } from "./keys";
@@ -3168,8 +3168,8 @@ test("a Racket package lists the packages its info.rkt names and runs its test s
   await page.locator(".editor-host .cm-content").click();
   await page.keyboard.press(KEY.test);
   const tests = page.getByTestId("tests");
-  await expect(tests.locator(".summary")).toContainText("1 passed1 failed", { timeout: 60_000 });
-  await expect(tests.locator(".test-row.suite .name")).toHaveText("main.rkt");
+  await expect(tests.locator(".summary"), "the new package's own test passes beside main.rkt's").toContainText("2 passed1 failed", { timeout: 60_000 });
+  await expect(tests.locator(".test-row.suite .name")).toHaveText(["main.rkt", "tests/main-test.rkt"]);
   await save("racket-tests.png");
   await page.locator(".panel-tab", { hasText: "REPL" }).click();
   await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
@@ -3187,7 +3187,6 @@ test("a Chez project imports a library from its src folder", async ({ page }) =>
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
   const root = join(parent, "chez-src");
-  mkdirSync(join(root, "src"));
   writeFileSync(join(root, "src/shapes.sls"), "(library (shapes)\n  (export area)\n  (import (rnrs))\n\n  (define (area w h)\n    (* w h)))\n");
   writeFileSync(join(root, "main.ss"), "(import (rnrs) (shapes))\n\n(display (area 6 7))\n(newline)\n");
   await expect(page.locator(".editor-host"), "the clean buffer follows the file").toContainText("(area 6 7)");

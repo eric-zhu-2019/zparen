@@ -38,10 +38,13 @@ ZParen finds a project's language from its files:
 **New Project** creates either kind. Choose **Chez Scheme** or **Racket** in
 the **Language** row.
 
-- A Chez Scheme project has `main.ss` and a library, `NAME.sls`, that it
-  imports. `chez --script main.ss` runs it.
-- A Racket project has `main.rkt`, `info.rkt` and a `.gitignore` for
-  `compiled/`. `racket main.rkt` runs it.
+- A Chez Scheme project has the program `main.ss`, the library `(NAME)` in
+  `src/NAME.sls`, a test script `tests/run.ss`, a `Makefile`, a `README.md` and
+  a `.gitignore`. `make run` runs the program, and `make test` runs the tests.
+- A Racket project is a package. It has `main.rkt` with a `main` submodule,
+  `info.rkt`, a rackunit test in `tests/main-test.rkt`, a `README.md` and a
+  `.gitignore`. `racket main.rkt` runs it, and ⌘U or `raco test tests` runs the
+  tests.
 
 ### Racket packages
 
