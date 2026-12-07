@@ -49,14 +49,21 @@
      (put-char p #\))]
     [else (put-sexp (written x) p)]))
 
+;; User threads print too, so one message goes out at a time, and no interrupt
+;; stops a message halfway.
+(define send-lock (and (threaded?) (make-mutex)))
+
 (define (send msg)
   (let* ([bv (string->utf8 (call-with-string-output-port (lambda (p) (put-sexp msg p))))]
          [n (number->string (bytevector-length bv) 16)])
     (when (> (bytevector-length bv) #xFFFFFF)
       (errorf 'send "the message is ~a bytes, more than the ~a that Swank allows" (bytevector-length bv) #xFFFFFF))
-    (put-bytevector protocol-out (string->utf8 (string-append (make-string (- 6 (string-length n)) #\0) n)))
-    (put-bytevector protocol-out bv)
-    (flush-output-port protocol-out)))
+    (with-interrupts-disabled
+      (when send-lock (mutex-acquire send-lock))
+      (put-bytevector protocol-out (string->utf8 (string-append (make-string (- 6 (string-length n)) #\0) n)))
+      (put-bytevector protocol-out bv)
+      (flush-output-port protocol-out)
+      (when send-lock (mutex-release send-lock)))))
 
 (define (written x)
   (parameterize ([print-gensym #f]) (call-with-string-output-port (lambda (p) (write x p)))))
@@ -161,8 +168,10 @@
 ;; The frames of the procedures running now, innermost first, each the vector
 ;; (tag name formals arguments).
 (define (current-frames)
-  (filter (lambda (a) (and (vector? a) (= (vector-length a) 4) (eq? (vector-ref a 0) '%zparen-frame)))
-          (current-attachments)))
+  (if current-attachments
+      (filter (lambda (a) (and (vector? a) (= (vector-length a) 4) (eq? (vector-ref a 0) '%zparen-frame)))
+              (current-attachments))
+      '()))
 
 (define (flat-formals formals)
   (cond [(null? formals) '()]

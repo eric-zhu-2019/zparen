@@ -395,12 +395,9 @@ impl Workbench {
             cfg.sbcl = PathBuf::from(o.sbcl.trim());
             cfg.sbcl_home = None;
         }
-        if !o.chez.trim().is_empty() {
-            cfg.chez = PathBuf::from(o.chez.trim());
-        }
-        if !o.racket.trim().is_empty() {
-            cfg.racket = PathBuf::from(o.racket.trim());
-        }
+        // Searched each time, so a program installed while ZParen runs is found.
+        cfg.chez = if o.chez.trim().is_empty() { crate::session::find_chez() } else { PathBuf::from(o.chez.trim()) };
+        cfg.racket = if o.racket.trim().is_empty() { crate::session::find_racket() } else { PathBuf::from(o.racket.trim()) };
         cfg.load_userinit = o.load_userinit;
         cfg.dynamic_space_mb = (o.heap_mb > 0).then_some(o.heap_mb);
         cfg.debug_code = o.debug_code;
@@ -651,7 +648,7 @@ impl Workbench {
                     let cfg = self.configured();
                     vec![cfg.racket.display().to_string(), cfg.resources.join("scheme/racket/install-deps.rkt").display().to_string()]
                 } else if p.managers.contains(&DepManager::Akku) {
-                    let akku = crate::session::find_program("ZPAREN_AKKU", &["akku"]);
+                    let akku = crate::session::find_program(Some("ZPAREN_AKKU"), &["akku"]);
                     if !akku.is_file() {
                         return Err("Akku is not installed. Install it from https://akkuscm.org, then install the dependencies again.".into());
                     }

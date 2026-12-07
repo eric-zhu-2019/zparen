@@ -333,7 +333,7 @@ async fn a_chez_project_imports_libraries_from_src_and_akku() {
     let Response::Dependencies { deps } = wb.handle(Request::Dependencies { names: vec![] }).await.unwrap() else { panic!() };
     let listed: Vec<(&str, &str, bool)> = deps.iter().map(|d| (d.name.as_str(), d.version.as_str(), d.installed)).collect();
     assert_eq!(listed, [("chez-srfi", "^0.0.0", true), ("srfi-64", "^1.0.0", false)]);
-    if !zparen_core::session::find_program("ZPAREN_AKKU", &["akku"]).is_file() {
+    if !zparen_core::session::find_program(Some("ZPAREN_AKKU"), &["akku"]).is_file() {
         let missing = wb.handle(Request::InstallDeps).await.unwrap_err();
         assert!(missing.contains("https://akkuscm.org"), "{missing}");
     }

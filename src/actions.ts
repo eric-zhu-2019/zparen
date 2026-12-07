@@ -539,7 +539,6 @@ export function filesChangedForImage() {
 export async function installDeps() {
   set({ bottom: "output" });
   await runTask("install dependencies", { type: "installDeps" });
-  if (!hasFeature("systems")) await refreshDependencies();
 }
 
 export async function listDir(path: string) {

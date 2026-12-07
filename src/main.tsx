@@ -5,8 +5,8 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { backend, inTauri } from "./backend";
 import { followFilePackage } from "./followPackage";
-import { ask, autoImageFinished, autoSaveImageSoon, checkSoon, closeProject, filesChangedForImage, loadSystem, refreshImage, compileOutsideChanges, requestOpenProject, copyDiagnostics, refreshPackages, refreshGit, resyncBreakpoints, showFrame, syncWithDisk, trackLoadedFiles } from "./actions";
-import { appendTranscript, dispatchEvent, get, set } from "./store";
+import { ask, autoImageFinished, autoSaveImageSoon, checkSoon, closeProject, filesChangedForImage, loadSystem, refreshImage, compileOutsideChanges, requestOpenProject, copyDiagnostics, refreshDependencies, refreshPackages, refreshGit, resyncBreakpoints, showFrame, syncWithDisk, trackLoadedFiles } from "./actions";
+import { appendTranscript, dispatchEvent, get, hasFeature, set } from "./store";
 import { markTour, openTour } from "./tour";
 import { initParinfer } from "./editor/parinfer";
 import "./styles.css";
@@ -44,6 +44,8 @@ backend.onEvent((e) => {
     void refreshPackages();
     if (useSettings.getState().autoImage) autoSaveImageSoon();
   }
+  // A Racket or Akku install runs as a program, so its packages read as installed once it ends.
+  if (e.type === "taskFinished" && e.task === "install dependencies" && !hasFeature("systems")) void refreshDependencies();
   if (e.type === "taskFinished" && e.task === "save startup image") {
     autoImageFinished(e.ok);
     void refreshImage();

@@ -267,7 +267,6 @@ impl Project {
             DepManager::Ocicl { .. } if Path::new(&self.root).join("ocicl.csv").is_file() => {
                 Some(vec!["ocicl".into(), "install".into()])
             }
-            DepManager::Akku => Some(vec!["akku".into(), "install".into()]),
             _ => None,
         })
     }

@@ -126,8 +126,9 @@
 (define (module-path-key path) (path->string (simplify-path (path->complete-path path))))
 
 ;; Runs the module in PATH in a fresh namespace, so its changes since the last
-;; load take effect, and makes it the REPL's module.
-(define (run-module path)
+;; load take effect, and makes it the REPL's module. Only Load File runs the
+;; main submodule, which can start a program that does not return.
+(define (run-module path #:main? [main? #t])
   (define p (simplify-path (path->complete-path path)))
   (define ns (make-base-namespace))
   (parameterize ([current-namespace ns]
@@ -135,7 +136,7 @@
     (call-with-compilation-manager
      (lambda ()
        (dynamic-require p #f)
-       (when (module-declared? `(submod ,p main) #t) (dynamic-require `(submod ,p main) #f))))
+       (when (and main? (module-declared? `(submod ,p main) #t)) (dynamic-require `(submod ,p main) #f))))
     (let ([mns (module->namespace p)])
       (hash-set! module-namespaces (module-path-key p) mns)
       (set! repl-ns mns)
@@ -147,7 +148,7 @@
   (define key (and (string? pkg) (regexp-match? #rx"[.]rkt$" pkg) (module-path-key pkg)))
   (cond [(not key) repl-ns]
         [(hash-ref module-namespaces key #f)]
-        [(and load? (module-file? key)) (run-module key)]
+        [(and load? (module-file? key)) (run-module key #:main? #f)]
         [else repl-ns]))
 
 ;;; Reading and evaluating source text.

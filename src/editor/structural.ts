@@ -238,9 +238,11 @@ export const joinLists: StructuralCommand = (state) => {
   const right = code.find((n) => n.from >= pos);
   if (left?.kind !== "list" || right?.kind !== "list" || !left.closed || !right.closed) return null;
   const tight = left.to === right.from && forms(left.children).length > 0 && forms(right.children).length > 0;
+  // The joined list keeps the left one's brackets, so a Scheme [ ] list stays matched.
   return edit(state, [
     { from: left.to - 1, to: left.to },
     { from: right.from, to: bodyStart(text, right), insert: tight ? " " : "" },
+    { from: right.to - 1, to: right.to, insert: text[left.to - 1] },
   ]);
 };
 

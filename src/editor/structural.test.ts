@@ -492,6 +492,11 @@ describe("structural editing in Scheme", () => {
     expect(scheme(splitList, "[a| b]")).toBe("[a]| [b]");
   });
 
+  it("joins a [ ] list and a ( ) list into one with matching brackets", () => {
+    expect(scheme(joinLists, "[a b]|(c d)")).toBe("[a b| c d]");
+    expect(scheme(joinLists, "(a b)| [c d]")).toBe("(a b| c d)");
+  });
+
   it("slurps past a #; comment to the next datum", () => {
     expect(scheme(slurpForward, "(a|) #;(b) c")).toBe("(a| #;(b) c)");
   });

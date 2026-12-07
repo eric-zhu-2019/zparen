@@ -137,9 +137,15 @@ async fn racket_answers_each_request_of_the_swank_subset() {
 async fn an_editor_form_runs_in_its_file_module_even_before_the_file_is_loaded() {
     let Some(cfg) = config() else { return };
     let s = Session::start(&cfg).await.expect("racket starts");
+    let mut events = s.conn.subscribe();
     let root = project("unloaded");
     let main = main_rkt(&root);
     assert_eq!(run(&s.conn, Op::Eval { form: "(secret 5 #:scale 3)".into(), package: main }).await, value("15"));
+    let mut printed = String::new();
+    while let Ok(Ok(Event::Output { text, .. })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        printed.push_str(&text);
+    }
+    assert_eq!(printed, "", "evaluating one form does not run the module's main submodule");
     s.stop().await;
 }
 

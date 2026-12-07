@@ -217,17 +217,27 @@ pub fn find_sbcl() -> PathBuf {
 /// The Chez Scheme program: `$ZPAREN_CHEZ`, else `chez` or `scheme` on the path
 /// or in the usual install folders.
 pub fn find_chez() -> PathBuf {
-    find_program("ZPAREN_CHEZ", &["chez", "chezscheme", "scheme"])
+    let chez = find_program(Some("ZPAREN_CHEZ"), &["chez", "chezscheme"]);
+    if chez.is_file() || std::env::var_os("ZPAREN_CHEZ").is_some() {
+        return chez;
+    }
+    // Other Schemes, such as MIT Scheme, install a `scheme` too. Chez's prints only its version number.
+    let scheme = find_program(None, &["scheme"]);
+    let is_chez = std::process::Command::new(&scheme)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| [o.stdout, o.stderr].concat().first().is_some_and(u8::is_ascii_digit));
+    if is_chez { scheme } else { chez }
 }
 
 /// The Racket program: `$ZPAREN_RACKET`, else `racket` on the path or in the usual install folders.
 pub fn find_racket() -> PathBuf {
-    find_program("ZPAREN_RACKET", &["racket"])
+    find_program(Some("ZPAREN_RACKET"), &["racket"])
 }
 
 /// The program in `$VAR`, else the first of NAMES on the path or in the usual install folders.
-pub fn find_program(var: &str, names: &[&str]) -> PathBuf {
-    if let Some(p) = std::env::var_os(var) {
+pub fn find_program(var: Option<&str>, names: &[&str]) -> PathBuf {
+    if let Some(p) = var.and_then(std::env::var_os) {
         return PathBuf::from(p);
     }
     let dirs: Vec<PathBuf> = std::env::var_os("PATH")
