@@ -13,7 +13,6 @@ const FEATURES = [
 export type Feature = (typeof FEATURES)[number];
 
 const EVERY: ReadonlySet<Feature> = new Set(FEATURES);
-const NONE: ReadonlySet<Feature> = new Set();
 
 export type Language = {
   id: LanguageId;
@@ -31,8 +30,8 @@ export type Language = {
 export const LANGUAGES: Record<LanguageId, Language> = {
   "common-lisp": { id: "common-lisp", name: "Common Lisp", extensions: ["lisp", "lsp", "cl", "asd", "ros"], fences: ["lisp", "common-lisp", "commonlisp", "cl"], syntax: COMMON_LISP, features: EVERY, runtime: "Lisp" },
   coalton: { id: "coalton", name: "Coalton", extensions: ["ct", "coal"], fences: ["coalton"], syntax: COMMON_LISP, features: EVERY, runtime: "Lisp" },
-  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: SCHEME, features: NONE, runtime: "Chez" },
-  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: RACKET, features: new Set(["tests"]), runtime: "Racket" },
+  chez: { id: "chez", name: "Chez Scheme", extensions: ["ss", "sls", "scm", "sld"], fences: ["scheme", "chez"], syntax: SCHEME, features: new Set(["macrostep"]), runtime: "Chez" },
+  racket: { id: "racket", name: "Racket", extensions: ["rkt"], fences: ["racket"], syntax: RACKET, features: new Set(["tests", "macrostep"]), runtime: "Racket" },
 };
 
 const byExtension = new Map(Object.values(LANGUAGES).flatMap((l) => l.extensions.map((e) => [e, l] as const)));

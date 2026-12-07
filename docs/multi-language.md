@@ -593,7 +593,7 @@ type Feature =
 	| "macrostep" | "tests" | "image" | "rename" | "learn" | "plugins";
 ```
 
-Common Lisp and Coalton have every feature. Chez and Racket have none of these features. Their REPL, completion, argument lists, describe, macroexpand, and debugger frames work without a feature flag, because every language has them.
+Common Lisp and Coalton have every feature. Chez has `macrostep`, and Racket has `macrostep` and `tests`. Their REPL, completion, argument lists, describe, macroexpand, and debugger frames work without a feature flag, because every language has them.
 
 ### The project language
 
@@ -620,6 +620,7 @@ The Scheme servers read and write Swank messages, a 6-digit hex byte length foll
 | `swank:documentation-symbol` | `Describe` | yes | yes |
 | `swank:find-definitions-for-emacs` | `FindDefinitions` | yes, with source info | yes |
 | `swank:swank-macroexpand-1` and `-all` | `Macroexpand` | yes | yes |
+| `swank-macrostep:macrostep-expand-1` | `Macrostep` | yes, by the macro's transformer | yes, by `expand-once` |
 | `swank:backtrace` | `Backtrace` | yes | context only |
 | `swank:frame-locals-and-catch-tags` | `FrameLocals` | yes | empty |
 | `zparen::eval-in-frame-quietly` | `EvalInFrame` | yes | in the module |

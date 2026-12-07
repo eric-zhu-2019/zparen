@@ -450,6 +450,44 @@
     (pretty-write (syntax->datum (if all? (expand stx) (expand-once stx))) out)
     (string-trim (get-output-string out) #:left? #f)))
 
+;; Macro stepping, as swank-macrostep answers it: one step of the macro form,
+;; and where each macro form in the expansion starts, so the editor can step
+;; into it. The editor counts offsets in UTF-16 units.
+
+;; Forms whose insides are data or templates, not code to expand.
+(define quoting-forms '(quote quasiquote quote-syntax syntax quasisyntax syntax-rules))
+
+(define (macro? sym ns) (and (symbol? sym) (equal? (classify (symbol->string sym) ns) "macro")))
+
+(define (utf16-offset text pos)
+  (+ pos (for/sum ([c (in-string text 0 pos)]) (if (> (char->integer c) #xFFFF) 1 0))))
+
+(define (macro-spots text ns)
+  ;; Without line counting, positions count bytes, not characters.
+  (define in (open-input-string text))
+  (port-count-lines! in)
+  (define stx (with-handlers ([exn:fail? (lambda (_) #f)]) (read-syntax 'expansion in)))
+  (let walk ([s stx])
+    (define l (and (syntax? s) (syntax->list s)))
+    (define head (and (pair? l) (syntax-e (car l))))
+    (cond [(or (not (pair? l)) (memq head quoting-forms)) '()]
+          [(macro? head ns)
+           (cons (list (symbol->string head) ':macro (utf16-offset text (sub1 (syntax-position s))))
+                 (append-map walk l))]
+          [else (append-map walk l)])))
+
+(define (macrostep text ns)
+  (parameterize ([current-namespace ns])
+    (define form (read (open-input-string text)))
+    (cond
+      [(not (and (pair? form) (macro? (car form) ns))) (list ':error "Not a macro form")]
+      [else
+       (with-handlers ([exn:fail? (lambda (e) (list ':error (exn-message e)))])
+         (define out (open-output-string))
+         (pretty-write (syntax->datum (expand-once (namespace-syntax-introduce (datum->syntax #f form) ns))) out)
+         (define expansion (string-trim (get-output-string out) #:left? #f))
+         (list ':ok expansion (macro-spots expansion ns)))])))
+
 ;;; The project. Its packages come from info.rkt, and its tests are the test
 ;;; submodules of its modules.
 
@@ -641,6 +679,7 @@
           'swank:find-definitions-for-emacs find-definitions
           'swank:swank-macroexpand-1 (lambda (text . _) (macroexpand text #f (current-ns)))
           'swank:swank-macroexpand-all (lambda (text . _) (macroexpand text #t (current-ns)))
+          'swank-macrostep:macrostep-expand-1 (lambda (text . _) (macrostep text (current-ns)))
           'swank:backtrace backtrace
           'swank:frame-locals-and-catch-tags (lambda _ (list '() '()))
           'zparen::eval-in-frame-quietly eval-in-frame

@@ -372,3 +372,37 @@ async fn the_racket_path_comes_from_the_settings() {
     assert!(matches!(wb.status().await.session, SessionState::Ready { .. }), "{:?}", wb.status().await.session);
     wb.stop().await;
 }
+
+/// Where each macro form starts, as the form's first few characters.
+fn spots(text: &str, macros: &[zparen_core::ops::MacroSpot]) -> Vec<String> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    macros.iter().map(|m| String::from_utf16_lossy(&units[m.start..]).chars().take(8).collect()).collect()
+}
+
+#[tokio::test]
+async fn racket_steps_into_macros_one_at_a_time() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = &s.conn;
+    let step = |form: &str, package: &str| Op::Macrostep { form: form.into(), package: package.into() };
+
+    let Reply::Expansion { text, macros } = run(c, step("(when (> x 0) '(unless not code) \"😀\" (unless z 1))", "CL-USER")).await else { panic!() };
+    assert_eq!(text, "(if (> x 0) (let-values () '(unless not code) \"😀\" (unless z 1)) (void))", "when expands one step, and the forms inside stay");
+    assert_eq!(spots(&text, &macros), ["(unless "], "quoted data is not code, and offsets count UTF-16 units");
+
+    let not_macro = Reply::Text { text: "Not a macro form".into() };
+    assert_eq!(run(c, step("(display 1)", "CL-USER")).await, not_macro);
+    assert_eq!(run(c, step("(define (f) 1)", "CL-USER")).await, not_macro, "a core form is not a macro form");
+    let Reply::Text { text } = run(c, step("(when)", "CL-USER")).await else { panic!() };
+    assert!(text.contains("bad syntax"), "a bad use says why: {text}");
+
+    let dir = std::env::temp_dir().join(format!("zparen-racket-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("swap.rkt");
+    std::fs::write(&file, "#lang racket/base\n(define-syntax-rule (swap! a b) (let ([t a]) (set! a b) (set! b t)))\n").unwrap();
+    let module = file.display().to_string();
+    assert_eq!(run(c, step("(swap! p q)", &module)).await, not_macro, "a module's macro is unknown until the module loads");
+    run(c, Op::LoadFile { path: module.clone() }).await;
+    let Reply::Expansion { text, .. } = run(c, step("(swap! p q)", &module)).await else { panic!() };
+    assert_eq!(text, "(let ((t p)) (set! p q) (set! q t))", "the module's private macro steps in its namespace");
+}

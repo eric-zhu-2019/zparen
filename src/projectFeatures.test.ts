@@ -21,6 +21,11 @@ describe("a project's features", () => {
     expect(hasFeature("tests", with_("chez", [{ kind: "akku" }]))).toBe(false);
   });
 
+  it("let Racket and Chez step macros", () => {
+    expect(hasFeature("macrostep", with_("racket", []))).toBe(true);
+    expect(hasFeature("macrostep", with_("chez", []))).toBe(true);
+  });
+
   it("leave Common Lisp with every feature", () => {
     for (const f of ["dependencies", "tests", "systems", "packages"] as const) expect(hasFeature(f, with_("common-lisp", []))).toBe(true);
   });

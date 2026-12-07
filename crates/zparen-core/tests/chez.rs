@@ -364,3 +364,34 @@ async fn the_chez_path_comes_from_the_settings() {
     assert!(matches!(wb.status().await.session, SessionState::Ready { .. }), "{:?}", wb.status().await.session);
     wb.stop().await;
 }
+
+/// Where each macro form starts, as the form's first few characters.
+fn spots(text: &str, macros: &[zparen_core::ops::MacroSpot]) -> Vec<String> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    macros.iter().map(|m| String::from_utf16_lossy(&units[m.start..]).chars().take(8).collect()).collect()
+}
+
+#[tokio::test]
+async fn chez_steps_into_macros_one_at_a_time() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("chez starts");
+    let c = &s.conn;
+    let step = |form: &str| Op::Macrostep { form: form.into(), package: "CL-USER".into() };
+    run(c, eval("(define-syntax swap! (syntax-rules () [(_ a b) (let ([t a]) (set! a b) (set! b t))]))")).await;
+
+    let Reply::Expansion { text, macros } = run(c, step("(when (> x 0) (swap! x y) '(swap! not code) \"😀\" (unless z 1))")).await else { panic!() };
+    assert_eq!(text, "(if (> x 0)\n    (begin (swap! x y) '(swap! not code) \"😀\" (unless z 1)))", "when expands one step, and the forms inside stay");
+    assert_eq!(spots(&text, &macros), ["(swap! x", "(unless "], "quoted data is not code, and offsets count UTF-16 units");
+
+    let Reply::Expansion { text, macros } = run(c, step("(swap! p q)")).await else { panic!() };
+    assert_eq!(text, "(let ([t p]) (set! p q) (set! q t))", "a user macro steps through its transformer");
+    assert!(macros.is_empty(), "let and set! are core forms: {macros:?}");
+
+    let not_macro = Reply::Text { text: "Not a macro form".into() };
+    assert_eq!(run(c, step("(let ([a 1]) a)")).await, not_macro, "a core form has no transformer to call");
+    assert_eq!(run(c, step("(display 1)")).await, not_macro);
+    assert_eq!(run(c, step("(define (f) 1)")).await, not_macro, "the debug define is not shown as a macro");
+    assert_eq!(run(c, step("(define-record-type point (fields x y))")).await, Reply::Text { text: "Chez cannot expand define-record-type one step".into() });
+    let Reply::Text { text } = run(c, step("(swap! p)")).await else { panic!() };
+    assert!(text.contains("invalid syntax"), "a bad use says why: {text}");
+}

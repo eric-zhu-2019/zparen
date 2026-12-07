@@ -3202,6 +3202,54 @@ test("a Chez project imports a library from its src folder", async ({ page }) =>
   await expect(page.locator(".editor-host .cm-lintRange-error"), "Chez's read error marks the file as you type").toHaveCount(1);
 });
 
+for (const scheme of [
+  {
+    name: "Chez Scheme",
+    file: "main.ss",
+    installed: chezInstalled,
+    code: "(import (rnrs))\n\n(define-syntax swap!\n  (syntax-rules ()\n    [(_ a b) (let ([t a]) (set! a b) (set! b t))]))\n\n(define (f x y)\n  (when (> x 0)\n    (swap! x y))\n  (list x y))\n",
+    when: "(if (> x 0) (begin (swap! x y)))",
+    swap: "(let ([t x]) (set! x y) (set! y t))",
+  },
+  {
+    name: "Racket",
+    file: "main.rkt",
+    installed: racketInstalled,
+    code: "#lang racket/base\n\n(define-syntax-rule (swap! a b)\n  (let ([t a]) (set! a b) (set! b t)))\n\n(define (f x y)\n  (when (> x 0)\n    (swap! x y))\n  (list x y))\n",
+    when: "(if (> x 0) (let-values () (swap! x y)) (void))",
+    swap: "(let ((t x)) (set! x y) (set! y t))",
+  },
+]) {
+  test(`a ${scheme.name} file steps into a macro and a macro inside its expansion`, async ({ page }) => {
+    test.skip(!scheme.installed, `${scheme.name} is not installed`);
+    const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+    await fresh(page);
+    await page.getByRole("button", { name: "New Project" }).click();
+    await page.getByPlaceholder("my-app").fill("step-zen");
+    await page.getByPlaceholder("/Users/you/projects").fill(parent);
+    await page.getByRole("radio", { name: scheme.name }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+    writeFileSync(join(parent, "step-zen", scheme.file), scheme.code);
+    const editor = page.locator(".editor-host");
+    await expect(editor, "the clean buffer follows the file").toContainText("(swap! x y))");
+    await editor.locator(".cm-content").click();
+    await page.keyboard.press("ControlOrMeta+b");
+
+    await page.keyboard.press("Escape");
+    await editor.locator(".cm-line", { hasText: "(when (> x 0)" }).getByText("> x 0").click();
+    await page.keyboard.press("ControlOrMeta+Shift+M");
+    const step = editor.locator(".cm-macrostep");
+    const body = step.locator(".cm-macrostep-body");
+    await expect(body, "the step goes out from (> x 0) to the when around it").toHaveText(scheme.when);
+    await step.locator(".cm-macro", { hasText: "swap!" }).click();
+    await expect(body, "swap! expands in place").toContainText(scheme.swap);
+    await shots(page, `macrostep-${scheme.file}`);
+    await step.getByRole("button", { name: "Step back" }).click();
+    await expect(body).toHaveText(scheme.when);
+  });
+}
+
 test("a wrong Racket path in Settings shows what to install and where to set it", async ({ page }) => {
   test.skip(!racketInstalled, "Racket is not installed");
   const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));

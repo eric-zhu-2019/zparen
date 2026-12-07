@@ -97,6 +97,21 @@ and its version. These work as in Common Lisp:
 Evaluating a definition shows its name, such as `⇒ twice`. A form with no value
 shows `⇒ ; No value`.
 
+### Expand macros
+
+⇧⌘M expands the macro form around the cursor one step, under the form, as in
+Common Lisp. Each macro inside the expansion is highlighted. Click one to expand
+it in place, and **Step back** to undo the step. ⌥⌘M expands the form fully.
+
+- A macro of your own expands once its file is loaded, with ⌘B.
+- Core forms are not macros, so they do not step. In Chez these are forms such
+  as `let`, `lambda` and `define`, and in Racket forms such as `if` and
+  `let-values`.
+- Chez has no expander for one step, so ZParen calls the macro's transformer.
+  A few Chez macros, such as `define-record-type`, cannot run that way, and say
+  so.
+- Racket's `let` expands to `let-values`, and `define` is a core form.
+
 Packages, systems, the HyperSpec, threads, trace, profile, the inspector,
 startup images and plugins are Common Lisp features, so a Scheme project does
 not show them.

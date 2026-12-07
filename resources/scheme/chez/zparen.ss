@@ -429,6 +429,54 @@
     (parameterize ([print-gensym #f])
       (call-with-string-output-port (lambda (p) (pretty-print x p))))))
 
+;; Macro stepping, as swank-macrostep answers it: one step of the macro form,
+;; and where each macro form in the expansion starts, so the editor can step
+;; into it. Chez's expander has no single step, so a step calls the macro's
+;; transformer. Core forms, such as let and lambda, have none to call. The
+;; editor counts offsets in UTF-16 units.
+
+;; Forms whose insides are data or templates, not code to expand.
+(define quoting-forms '(quote quasiquote syntax quasisyntax syntax-rules))
+
+(define (transformer s)
+  (and (symbol? s) (equal? (classify s) "macro")
+       (let ([t (guard (c [#t #f]) (top-level-syntax s env))]) (and (procedure? t) t))))
+
+(define (utf16-offset text pos)
+  (let loop ([i 0] [n pos])
+    (if (= i pos) n (loop (+ i 1) (if (> (char->integer (string-ref text i)) #xFFFF) (+ n 1) n)))))
+
+(define (macro-spots text)
+  (define (stripped x) (if (annotation? x) (annotation-stripped x) x))
+  (let walk ([a (guard (c [#t #f])
+                  (let-values ([(a next) (get-datum/annotations
+                                          (open-string-input-port text)
+                                          (make-source-file-descriptor "expansion" (open-bytevector-input-port (string->utf8 text)))
+                                          0)])
+                    a))])
+    (let ([e (and (annotation? a) (annotation-expression a))])
+      (cond
+        [(not (and (pair? e) (list? e))) '()]
+        [(memq (stripped (car e)) quoting-forms) '()]
+        [(transformer (stripped (car e)))
+         (cons (list (symbol->string (stripped (car e))) ':macro (utf16-offset text (source-object-bfp (annotation-source a))))
+               (apply append (map walk e)))]
+        [else (apply append (map walk e))]))))
+
+(define (macrostep text . _)
+  (let* ([form (read (open-input-string text))]
+         [t (and (pair? form) (transformer (car form)))])
+    (if (not t)
+        (list ':error "Not a macro form")
+        (guard (c [#t (list ':error (condition-text c))])
+          (let ([r (t (datum->syntax (eval '(syntax here) env) form))])
+            (if (procedure? r)
+                (list ':error (format "Chez cannot expand ~a one step" (car form)))
+                (let ([expansion (parameterize ([print-gensym #f])
+                                   (call-with-string-output-port (lambda (p) (pretty-print (tidy (syntax->datum r)) p))))])
+                  (let ([expansion (substring expansion 0 (- (string-length expansion) 1))])
+                    (list ':ok expansion (macro-spots expansion))))))))))
+
 ;;; Requests.
 
 (define (location where offset)
@@ -539,6 +587,7 @@
     (swank:find-definitions-for-emacs . ,find-definitions)
     (swank:swank-macroexpand-1 . ,macroexpand)
     (swank:swank-macroexpand-all . ,macroexpand)
+    (swank-macrostep:macrostep-expand-1 . ,macrostep)
     (swank:backtrace . ,backtrace)
     (swank:frame-locals-and-catch-tags . ,frame-locals)
     (zparen::eval-in-frame-quietly . ,eval-in-frame)

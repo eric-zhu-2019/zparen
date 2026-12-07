@@ -1,6 +1,7 @@
 import { Prec, StateEffect, StateField, type EditorState } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view";
 import type { MacroSpot } from "../protocol/MacroSpot";
+import type { Syntax } from "../lisp/syntax";
 import { type Expand, macrostepView } from "./macrostep";
 
 export type InlineKind = "result" | "error" | "expansion" | "doc" | "pending" | "code" | "macrostep";
@@ -13,6 +14,8 @@ export type Inline = {
   /** For "macrostep": the expansion's macro forms, and how to expand one. */
   macros?: MacroSpot[];
   expand?: Expand;
+  /** For "macrostep": how the expansion reads, as the file's language. */
+  syntax?: Syntax;
 };
 
 export const showInline = StateEffect.define<Inline>();
@@ -35,7 +38,7 @@ class InlineWidget extends WidgetType {
   }
   toDOM() {
     if (this.kind === "macrostep" && this.item.expand) {
-      return macrostepView({ text: this.text, macros: this.item.macros ?? [] }, this.item.expand);
+      return macrostepView({ text: this.text, macros: this.item.macros ?? [] }, this.item.expand, this.item.syntax);
     }
     const el = document.createElement("div");
     el.className = `cm-inline cm-inline-${this.kind}`;

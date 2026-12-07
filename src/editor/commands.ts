@@ -240,7 +240,7 @@ export function macrostep(view: EditorView): boolean {
       if (end === undefined) continue;
       const r = await expand(text.slice(start, end));
       if (typeof r !== "string") {
-        view.dispatch({ effects: showInline.of({ from: start, to: end, kind: "macrostep", text: r.text, macros: r.macros, expand }) });
+        view.dispatch({ effects: showInline.of({ from: start, to: end, kind: "macrostep", text: r.text, macros: r.macros, expand, syntax }) });
         return;
       }
       if (!r.startsWith("Not a macro")) reason = r;
