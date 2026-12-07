@@ -307,3 +307,35 @@ fn the_chez_server_exits_when_its_input_closes() {
     let _ = child.kill();
     panic!("the server still runs 5 s after stdin closed");
 }
+
+#[tokio::test]
+async fn a_chez_project_imports_libraries_from_src_and_akku() {
+    let Some(_) = config() else { return };
+    let root = std::env::temp_dir().join(format!("zparen-chez-libs-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join(".akku/lib")).unwrap();
+    std::fs::write(root.join("src/shapes.sls"), "(library (shapes) (export area) (import (rnrs)) (define (area w h) (* w h)))\n").unwrap();
+    std::fs::write(root.join(".akku/lib/greeting.sls"), "(library (greeting) (export hello) (import (rnrs)) (define (hello) \"hi\"))\n").unwrap();
+    std::fs::write(root.join("main.ss"), "(import (rnrs) (shapes) (greeting))\n").unwrap();
+    std::fs::write(
+        root.join("Akku.manifest"),
+        "#!r6rs\n(import (akku format manifest))\n(akku-package (\"libs\" \"0.1.0\")\n  (synopsis \"x\")\n  (depends (\"chez-srfi\" \"^0.0.0\"))\n  (depends/dev (\"srfi-64\" \"^1.0.0\")))\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("Akku.lock"), "(import (akku format lockfile))\n(projects ((name \"chez-srfi\") (location (git \"x\"))))\n").unwrap();
+    let wb = Workbench::new(SessionConfig::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources")));
+    wb.handle(Request::OpenProject { root: root.display().to_string() }).await.unwrap();
+    wb.handle(Request::StartSession).await.unwrap();
+    let path = root.join("main.ss").display().to_string();
+    wb.handle(Request::Lisp { op: Op::LoadFile { path } }).await.unwrap();
+    let Response::Lisp { reply } = wb.handle(Request::Lisp { op: eval("(list (area 2 3) (hello))") }).await.unwrap() else { panic!() };
+    assert_eq!(reply, Reply::Evaluated { output: String::new(), value: "(6 \"hi\")".into() }, "libraries in src/ and .akku/lib import");
+    let Response::Dependencies { deps } = wb.handle(Request::Dependencies { names: vec![] }).await.unwrap() else { panic!() };
+    let listed: Vec<(&str, &str, bool)> = deps.iter().map(|d| (d.name.as_str(), d.version.as_str(), d.installed)).collect();
+    assert_eq!(listed, [("chez-srfi", "^0.0.0", true), ("srfi-64", "^1.0.0", false)]);
+    if !zparen_core::session::find_program("ZPAREN_AKKU", &["akku"]).is_file() {
+        let missing = wb.handle(Request::InstallDeps).await.unwrap_err();
+        assert!(missing.contains("https://akkuscm.org"), "{missing}");
+    }
+    wb.stop().await;
+}

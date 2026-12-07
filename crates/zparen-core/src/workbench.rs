@@ -3,7 +3,7 @@ use crate::course::{self, CourseFile, CourseGitOp, CourseGitReply};
 use crate::files;
 use crate::search;
 use crate::ops::{Op, Reply};
-use crate::project::{self, NewDeps, NewLanguage, Project, ProjectLanguage};
+use crate::project::{self, DepManager, NewDeps, NewLanguage, Project, ProjectLanguage};
 use crate::session::{use_macos_ca_bundle, Runtime, Session, SessionConfig};
 use crate::sexp::Sexp;
 use crate::swank::{Debugger, Event, Thread};
@@ -279,6 +279,10 @@ pub enum DepSource {
     Local,
     /// Nothing provides it yet.
     Missing,
+    /// A Racket package, installed with raco pkg.
+    Raco,
+    /// A package Akku installs into the project.
+    Akku,
 }
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
@@ -632,7 +636,18 @@ impl Workbench {
             }
             Request::InstallDeps => {
                 let p = self.project().await?;
-                let argv = p.install_command().ok_or("this project's dependencies install when its systems load")?;
+                let argv = if p.managers.contains(&DepManager::Raco) {
+                    let cfg = self.configured();
+                    vec![cfg.racket.display().to_string(), cfg.resources.join("scheme/racket/install-deps.rkt").display().to_string()]
+                } else if p.managers.contains(&DepManager::Akku) {
+                    let akku = crate::session::find_program("ZPAREN_AKKU", &["akku"]);
+                    if !akku.is_file() {
+                        return Err("Akku is not installed. Install it from https://akkuscm.org, then install the dependencies again.".into());
+                    }
+                    vec![akku.display().to_string(), "install".into()]
+                } else {
+                    p.install_command().ok_or("this project's dependencies install when its systems load")?
+                };
                 self.process_task("install dependencies".into(), manager_command(&argv), &p.root);
                 Ok(Response::Ok)
             }
@@ -1060,6 +1075,8 @@ fn parse_dependency(v: &Sexp) -> Dependency {
             "ocicl" => DepSource::Ocicl,
             "quicklisp" => DepSource::Quicklisp,
             "local" => DepSource::Local,
+            "raco" => DepSource::Raco,
+            "akku" => DepSource::Akku,
             _ => DepSource::Missing,
         },
         installed: flag("installed"),

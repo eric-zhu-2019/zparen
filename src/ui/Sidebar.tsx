@@ -231,6 +231,10 @@ function managerDetail(m: DepManager) {
       return m.dirs.join("\n");
     case "quicklisp":
       return `Quicklisp from ${m.setup}`;
+    case "raco":
+      return "Racket packages that info.rkt lists, installed with raco pkg";
+    case "akku":
+      return "Packages that Akku.manifest lists, installed into .akku/";
   }
 }
 
@@ -244,6 +248,10 @@ function managerLabel(m: DepManager) {
       return `vendor (${m.dirs.length})`;
     case "quicklisp":
       return "Quicklisp";
+    case "raco":
+      return "raco pkg";
+    case "akku":
+      return "Akku";
   }
 }
 

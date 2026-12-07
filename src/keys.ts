@@ -75,7 +75,10 @@ const stepping = () => activeDebugger(get())?.stepping === true;
 
 /** Tests the last system tested, or the first; right after a project opens, its systems are read first. */
 export async function testProject() {
-  if (!get().status.project) return actions.flash("Open a project to run its tests");
+  const project = get().status.project;
+  if (!project) return actions.flash("Open a project to run its tests");
+  // A Racket project has no systems; its tests are its modules' test submodules.
+  if (!hasFeature("systems")) return actions.testSystem(get().tests?.system ?? project.name);
   if (!get().tests && get().systems.length === 0) await actions.refreshSystems();
   const system = get().tests?.system ?? get().systems[0]?.name;
   if (system) return actions.testSystem(system);

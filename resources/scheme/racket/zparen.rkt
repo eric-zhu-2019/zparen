@@ -3,7 +3,7 @@
 ;; docs/multi-language.md on stdin and stdout, so the IDE talks to Racket as it
 ;; talks to SBCL. Run it as: racket zparen.rkt
 
-(require racket/list racket/string racket/pretty)
+(require racket/list racket/string racket/pretty racket/path)
 
 ;;; Messages: a 6-digit hex count of UTF-8 bytes, then one s-expression.
 
@@ -103,6 +103,17 @@
 ;; Modules loaded after this can have their definitions changed from the editor.
 (compile-enforce-module-constants #f)
 
+;; The namespace this server started in, where it loads libraries it shares with user code.
+(define server-ns (current-namespace))
+
+;; Loads a module through the compilation manager, so a module that did not
+;; change loads from its compiled/ folder next time. A manager works only in the
+;; namespace it was made in, so each fresh namespace gets its own.
+(define (call-with-compilation-manager thunk)
+  (define make-handler (dynamic-require 'compiler/cm 'make-compilation-manager-load/use-compiled-handler))
+  (parameterize ([current-load/use-compiled (make-handler)])
+    (thunk)))
+
 (define repl-ns (make-base-namespace))
 (define module-namespaces (make-hash))
 (define current-ns (make-parameter repl-ns))
@@ -121,8 +132,10 @@
   (define ns (make-base-namespace))
   (parameterize ([current-namespace ns]
                  [current-load-relative-directory (let-values ([(dir name _) (split-path p)]) dir)])
-    (dynamic-require p #f)
-    (when (module-declared? `(submod ,p main) #t) (dynamic-require `(submod ,p main) #f))
+    (call-with-compilation-manager
+     (lambda ()
+       (dynamic-require p #f)
+       (when (module-declared? `(submod ,p main) #t) (dynamic-require `(submod ,p main) #f))))
     (let ([mns (module->namespace p)])
       (hash-set! module-namespaces (module-path-key p) mns)
       (set! repl-ns mns)
@@ -436,6 +449,109 @@
     (pretty-write (syntax->datum (if all? (expand stx) (expand-once stx))) out)
     (string-trim (get-output-string out) #:left? #f)))
 
+;;; The project. Its packages come from info.rkt, and its tests are the test
+;;; submodules of its modules.
+
+(define (dep-name d) (if (string? d) d (car d)))
+(define (dep-version d)
+  (let ([v (and (pair? d) (memq '#:version d))]) (if (and v (pair? (cdr v))) (cadr v) "")))
+
+(define (dependency-info root . _)
+  (define get-info/full (dynamic-require 'setup/getinfo 'get-info/full))
+  (define installed-pkg-names (dynamic-require 'pkg/lib 'installed-pkg-names))
+  (define info (with-handlers ([exn:fail? (lambda (_) #f)]) (get-info/full (string->path root))))
+  (define deps (if info (append (info 'deps (lambda () '())) (info 'build-deps (lambda () '()))) '()))
+  (define have (append (installed-pkg-names #:scope 'installation)
+                       (with-handlers ([exn:fail? (lambda (_) '())]) (installed-pkg-names #:scope 'user))))
+  (for/list ([d (in-list (remove-duplicates deps (lambda (a b) (equal? (dep-name a) (dep-name b)))))])
+    (list ':name (dep-name d) ':version (dep-version d) ':source "raco"
+          ':installed (and (member (dep-name d) have) #t) ':loaded #f)))
+
+(define skipped-folders '("compiled" "node_modules"))
+
+;; The project's modules that declare a test submodule, in order.
+(define (test-files root)
+  (sort
+   (let walk ([dir root])
+     (append*
+      (for/list ([name (in-list (directory-list dir))])
+        (define p (build-path dir name))
+        (define n (path->string name))
+        (cond [(directory-exists? p)
+               (if (or (member n skipped-folders) (string-prefix? n ".")) '() (walk p))]
+              [(and (string-suffix? n ".rkt") (not (equal? n "info.rkt"))
+                    (regexp-match? #rx"[(]module[+*]? test[ )\n]" (call-with-input-file p port->string*)))
+               (list p)]
+              [else '()]))))
+   string<? #:key path->string))
+
+(define (node-failed? node) (eq? (cadr (memq ':status node)) ':failed))
+
+(define (test-node name kind failed? message [children '()])
+  (list ':id 'nil ':framework "rackunit" ':name name ':kind kind ':status (if failed? ':failed ':passed)
+        ':message (or message 'nil) ':children children))
+
+;; Runs each test submodule in a fresh namespace that shares rackunit with this
+;; server, so the server sees each test-case's name and outcome.
+(define (run-tests . _)
+  (define root (current-directory))
+  (define t0 (current-inexact-milliseconds))
+  (define rackunit? (with-handlers ([exn:fail? (lambda (_) #f)])
+                      (parameterize ([current-namespace server-ns]) (dynamic-require 'rackunit #f) (dynamic-require 'rackunit/log #f) #t)))
+  (define (ru sym) (parameterize ([current-namespace server-ns]) (dynamic-require 'rackunit sym)))
+  (define test-log (and rackunit? (parameterize ([current-namespace server-ns]) (dynamic-require 'rackunit/log 'test-log))))
+  (define (counts) (if test-log (test-log #:display? #f #:exit? #f) (cons 0 0)))
+  (define passed 0)
+  (define failed 0)
+  (define (leaf! failed?) (if failed? (set! failed (add1 failed)) (set! passed (add1 passed))))
+  (define suites
+    (for/list ([p (in-list (test-files root))])
+      (define cases '())
+      (define outside (open-output-string))
+      (define before (counts))
+      (define in-cases (cons 0 0))
+      (define load-error
+        (with-handlers ([(lambda (e) (not (exn:break? e))) (lambda (e) (condition-text e))])
+          (define ns (make-base-namespace))
+          (when rackunit?
+            (namespace-attach-module server-ns 'rackunit ns)
+            (namespace-attach-module server-ns 'rackunit/log ns))
+          (define around (and rackunit? (ru 'current-test-case-around)))
+          (define default-around (and around (around)))
+          (parameterize ([current-namespace ns] [current-error-port outside])
+            (call-with-compilation-manager
+             (lambda ()
+               (define (run) (dynamic-require `(submod ,p test) #f))
+               (if around
+                   (parameterize ([around
+                                   (lambda (thunk)
+                                     (define name ((ru 'current-test-name)))
+                                     (define c0 (counts))
+                                     (define o (open-output-string))
+                                     (parameterize ([current-error-port o]) (default-around thunk))
+                                     (define c1 (counts))
+                                     (define f? (> (car c1) (car c0)))
+                                     (set! in-cases (cons (+ (car in-cases) (- (car c1) (car c0))) (+ (cdr in-cases) (- (cdr c1) (cdr c0)))))
+                                     (set! cases (cons (test-node (or name "test-case") ':test f? (and f? (get-output-string o))) cases)))])
+                     (run))
+                   (run)))))
+          #f))
+      (define after (counts))
+      (define out-failed (- (car after) (car before) (car in-cases)))
+      (define out-total (- (cdr after) (cdr before) (cdr in-cases)))
+      (define children
+        (append (reverse cases)
+                (if (> out-total 0)
+                    (list (test-node (format "~a check~a outside a test-case" out-total (if (= out-total 1) "" "s"))
+                                     ':test (> out-failed 0) (and (> out-failed 0) (get-output-string outside))))
+                    '())
+                (if load-error (list (test-node "loading the test submodule" ':test #t load-error)) '())))
+      (for ([c (in-list children)]) (leaf! (node-failed? c)))
+      (test-node (path->string (find-relative-path root p)) ':suite
+                 (ormap node-failed? children) #f children)))
+  (list ':passed passed ':failed failed ':skipped 0 ':seconds (/ (- (current-inexact-milliseconds) t0) 1000.0)
+        ':frameworks (if rackunit? '("rackunit") '()) ':tests suites))
+
 ;;; Requests.
 
 (define (location where offset)
@@ -531,6 +647,9 @@
           'swank:sldb-abort (lambda () (abort-level (and (pair? levels) (car levels))) 'nil)
           'swank:throw-to-toplevel (lambda () (abort-level (and (pair? levels) (last levels))) 'nil)
           'zparen::check-text check-text
+          'zparen::dependency-info dependency-info
+          'zparen:run-system-tests run-tests
+          'zparen:rerun-tests run-tests
           'zparen::classify-symbols (lambda (names) (for/list ([n (in-list names)]) (classify n (current-ns))))
           'swank:connection-info (lambda () (list ':lisp-implementation (list ':type "Racket" ':version (version))))))
 

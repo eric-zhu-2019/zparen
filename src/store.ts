@@ -278,7 +278,8 @@ export const projectLanguage = (s: Pick<State, "status"> = get()) => LANGUAGES[s
 export const lispVersionLabel = (version: string) => (/^\d/.test(version) ? `SBCL ${version}` : version);
 
 /** Whether the open project's language has FEATURE. */
-export const hasFeature = (feature: Feature, s: Pick<State, "status"> = get()) => projectLanguage(s).features.has(feature);
+export const hasFeature = (feature: Feature, s: Pick<State, "status"> = get()) =>
+  projectLanguage(s).features.has(feature) || (feature === "dependencies" && !!s.status.project?.managers.some((m) => m.kind === "raco" || m.kind === "akku"));
 
 // Whatever opens a view in the right panel, the view gets a tab.
 useStore.subscribe((s) => {

@@ -3726,6 +3726,8 @@ button.image-chip:hover {
   max-width: 14ch;
 }
 .pkg-source {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 10px;
   padding: 0 6px;
   border-radius: 999px;
@@ -3744,8 +3746,8 @@ button.image-chip:hover {
 .pkg:focus-within .pkg-actions {
   display: inline-flex;
 }
-.pkg:hover .pkg-source,
-.pkg:focus-within .pkg-source {
+.pkg:not(.listed):hover .pkg-source,
+.pkg:not(.listed):focus-within .pkg-source {
   display: none;
 }
 .pkg-users {

@@ -404,44 +404,50 @@ A Common Lisp project in ZParen is an ASDF system with dependencies and tests. R
 
 **Files.**
 
-- [ ] Edit `crates/zparen-core/src/project.rs`. Add `DepManager::RacketPkg` and `DepManager::Akku`, found by `Project::detect`.
-- [ ] Edit `resources/scheme/racket/zparen.rkt` and `resources/scheme/chez/zparen.ss`.
-- [ ] Edit `src/language.ts` and `src/store.ts`, so a project's features come from its language and its managers.
-- [ ] Edit `crates/zparen-core/tests/racket.rs`, `crates/zparen-core/tests/chez.rs`, and `e2e/ide.spec.ts`.
+- [x] Edit `crates/zparen-core/src/project.rs`. Add `DepManager::RacketPkg` and `DepManager::Akku`, found by `Project::detect`.
+- [x] Edit `resources/scheme/racket/zparen.rkt` and `resources/scheme/chez/zparen.ss`.
+- [x] Edit `src/language.ts` and `src/store.ts`, so a project's features come from its language and its managers.
+- [x] Edit `crates/zparen-core/tests/racket.rs`, `crates/zparen-core/tests/chez.rs`, and `e2e/ide.spec.ts`.
 
 **Build.**
 
-- [ ] Racket dependencies. Read `deps` and `build-deps` from `info.rkt` with `setup/getinfo` in the Racket server. The Dependencies panel lists them and marks the ones not installed.
-  - [ ] Install Dependencies runs `raco pkg install --auto --skip-installed` with the missing names. It downloads packages, so it runs only when the person clicks it.
-- [ ] Racket tests. Run Tests runs each project module's `test` submodule in the server and shows the passes and failures in the Tests panel. `raco test` is not in the minimal install, so the server runs the submodules itself.
-- [ ] Racket compiling. Load modules through the compilation manager (`compiler/cm`, in the base install), so a module that did not change loads from `compiled/` next time.
-- [ ] Chez libraries. Start Chez with the project folder, and its `src/` and `lib/` folders when they exist, in `library-directories`. With Akku, add `.akku/lib` as well.
-- [ ] Chez with Akku. When `Akku.manifest` exists, the Dependencies panel lists its dependencies, and Install Dependencies runs `akku install`. Without Akku installed, the panel names the install command.
-- [ ] Features. Racket gains `dependencies` and `tests`. Chez gains `dependencies` only in an Akku project. Common Lisp keeps every feature.
+- [x] Racket dependencies. Read `deps` and `build-deps` from `info.rkt` with `setup/getinfo` in the Racket server. The Dependencies panel lists them and marks the ones not installed.
+  - [x] Install Dependencies runs `raco pkg install --auto --skip-installed` with the missing names. It downloads packages, so it runs only when the person clicks it.
+- [x] Racket tests. Run Tests runs each project module's `test` submodule in the server and shows the passes and failures in the Tests panel. `raco test` is not in the minimal install, so the server runs the submodules itself.
+- [x] Racket compiling. Load modules through the compilation manager (`compiler/cm`, in the base install), so a module that did not change loads from `compiled/` next time.
+- [x] Chez libraries. Start Chez with the project folder, and its `src/` and `lib/` folders when they exist, in `library-directories`. With Akku, add `.akku/lib` as well.
+- [x] Chez with Akku. When `Akku.manifest` exists, the Dependencies panel lists its dependencies, and Install Dependencies runs `akku install`. Without Akku installed, the panel names the install command.
+- [x] Features. Racket gains `dependencies` and `tests`. Chez gains `dependencies` only in an Akku project. Common Lisp keeps every feature.
 
 **You see.**
 
-- [ ] In a Racket project, the Dependencies panel lists the packages from `info.rkt`, Install Dependencies installs the missing ones, and Run Tests shows the `rackunit` results.
-- [ ] In a Chez project, `main.ss` imports a library from `src/`. In an Akku project, the Dependencies panel lists the manifest's packages.
+- [x] In a Racket project, the Dependencies panel lists the packages from `info.rkt`, Install Dependencies installs the missing ones, and Run Tests shows the `rackunit` results.
+- [x] In a Chez project, `main.ss` imports a library from `src/`. In an Akku project, the Dependencies panel lists the manifest's packages.
+
+Install Dependencies for Racket runs `resources/scheme/racket/install-deps.rkt`, which reads `info.rkt` and passes only the missing packages to `raco pkg install`. Racket's default scope decides where they go. The Packages panel for Racket and Akku lists the manifest's packages and installs the missing ones. A person changes the list in the file itself.
+
+Rackunit results come from `current-test-case-around`, so each `test-case` is one row with its failure text. Checks outside a `test-case` are one row per module. Suites run with `run-tests` from `rackunit/text-ui` are not seen one by one. A module that fails to load shows as a failed row with the error.
+
+The Akku part is built from the manifest's `depends` and `depends/dev` forms and the `.akku/lib` folder, and is not checked against a real Akku. Akku's manual was not reachable, and Akku is not installed on this Mac. Without Akku, Install Dependencies says to install it from https://akkuscm.org.
 
 **Verify, unit.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] `project.rs` tests find `RacketPkg` from `info.rkt` and `Akku` from `Akku.manifest`, and leave both out of Common Lisp projects.
-- [ ] `tests/racket.rs` reads the dependencies of a test `info.rkt`, runs a `test` submodule with a pass and a failure, and loads a module the second time from `compiled/`.
-- [ ] `tests/chez.rs` imports a library from `src/` and from `.akku/lib`.
+- [x] `project.rs` tests find `RacketPkg` from `info.rkt` and `Akku` from `Akku.manifest`, and leave both out of Common Lisp projects.
+- [x] `tests/racket.rs` reads the dependencies of a test `info.rkt`, runs a `test` submodule with a pass and a failure, and loads a module the second time from `compiled/`.
+- [x] `tests/chez.rs` imports a library from `src/` and from `.akku/lib`.
 
 **Verify, live.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked. Three lanes on this Mac.
 
-- [ ] Lane 1. Regression lane against trunk. Run the full Playwright suite. Pass when every earlier test still passes and the new ones pass.
-- [ ] Lane 2. Create a Racket project, add `rackunit-lib` to `build-deps`, and open the Dependencies panel. Save `racket-deps.png`. Pass when it lists `rackunit-lib` as not installed. Installing it downloads a package, so ask the operator before this lane installs anything.
-- [ ] Lane 3. Create a Chez project with a library in `src/`, and load `main.ss`. Save `chez-src.png`. Pass when the REPL runs the imported procedure.
+- [x] Lane 1. Regression lane against trunk. Run the full Playwright suite. Pass when every earlier test still passes and the new ones pass.
+- [x] Lane 2. Create a Racket project, add `rackunit-lib` to `build-deps`, and open the Dependencies panel. Save `racket-deps.png`. Pass when it lists `rackunit-lib` as not installed. Installing it downloads a package, so ask the operator before this lane installs anything.
+- [x] Lane 3. Create a Chez project with a library in `src/`, and load `main.ss`. Save `chez-src.png`. Pass when the REPL runs the imported procedure.
 
 **Verify, perf.** Tests alone are not sufficient verification. A PR is verified only when its unit, live, and perf boxes are all checked.
 
-- [ ] Metric. Time for Compile and Load File on a module that requires `racket`, the first and the second time.
-- [ ] Probe. Time it in `tests/racket.rs`, five runs.
-- [ ] Baseline. The L7 load, which compiles in memory each time.
-- [ ] Rule. The second load is faster than the L7 load. The Racket start stays under 3 seconds.
+- [x] Metric. Time for Compile and Load File on a module that requires `racket`, the first and the second time.
+- [x] Probe. Time it in `tests/racket.rs`, five runs.
+- [x] Baseline. The L7 load, which compiles in memory each time.
+- [x] Rule. The second load is faster than the L7 load. The Racket start stays under 3 seconds. Measured on a module of 400 definitions: 638 ms with compiling, 210 ms from `compiled/`, medians of 5. Racket starts in 213 ms.
 
 **Review gate.** The operator reviews before merge.
 

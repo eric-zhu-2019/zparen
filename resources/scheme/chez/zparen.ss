@@ -73,6 +73,41 @@
 
 (define (flush-user-output) (flush-output-port user-out))
 
+;;; The project. Chez runs in the project folder. Its libraries can also live in
+;;; src/ and lib/, and in .akku/lib when Akku installs the project's packages.
+
+;; The folders go in even when missing, so one made later is searched too.
+(library-directories
+  (append (library-directories) (map (lambda (d) (cons d d)) '("src" "lib" ".akku/lib"))))
+
+(define (read-all path)
+  (guard (c [#t '()])
+    (call-with-input-file path
+      (lambda (p) (let loop ([acc '()]) (let ([x (read p)]) (if (eof-object? x) (reverse acc) (loop (cons x acc)))))))))
+
+(define (string-contains? s part)
+  (let ([n (string-length s)] [k (string-length part)])
+    (let loop ([i 0]) (and (<= (+ i k) n) (or (string=? (substring s i (+ i k)) part) (loop (+ i 1)))))))
+
+;; The packages Akku.manifest depends on. A package counts as installed when
+;; Akku.lock names it and .akku/lib exists.
+(define (dependency-info root . _)
+  (let* ([forms (read-all (string-append root "/Akku.manifest"))]
+         [package (find (lambda (f) (and (pair? f) (eq? (car f) 'akku-package))) forms)]
+         [entries (if package
+                      (apply append (map cdr (filter (lambda (e) (and (pair? e) (memq (car e) '(depends depends/dev)))) (cdr package))))
+                      '())]
+         [lock (let ([f (string-append root "/Akku.lock")]) (if (file-exists? f) (read-file f) ""))]
+         [lib? (file-directory? (string-append root "/.akku/lib"))])
+    (map (lambda (d)
+           (let ([name (if (pair? d) (car d) d)])
+             (list ':name (if (symbol? name) (symbol->string name) name)
+                   ':version (if (and (pair? d) (pair? (cdr d)) (string? (cadr d))) (cadr d) "")
+                   ':source "akku"
+                   ':installed (and lib? (string? name) (string-contains? lock (written name)))
+                   ':loaded #f)))
+         entries)))
+
 ;;; The environment user code runs in, a fresh copy of (chezscheme).
 
 (define env (copy-environment (scheme-environment) #t))
@@ -503,6 +538,7 @@
     (swank:throw-to-toplevel . ,(lambda () (abort-level (and (pair? levels) (car (last-pair levels)))) 'nil))
     (zparen::check-text . ,check-text)
     (zparen::classify-symbols . ,(lambda (names) (map classify names)))
+    (zparen::dependency-info . ,dependency-info)
     (swank:connection-info . ,(lambda () (list ':lisp-implementation (list ':type "Chez Scheme" ':version (scheme-version)))))))
 
 ;; A request's arguments as Swank writes them: quoted data, nil, and t.

@@ -287,7 +287,11 @@ export async function closeProject() {
 }
 
 export async function refreshSystems() {
-  if (!hasFeature("systems")) return set({ systems: [], deps: [] });
+  // A Racket package or an Akku project has dependencies but no systems.
+  if (!hasFeature("systems")) {
+    set({ systems: [] });
+    return hasFeature("dependencies") ? refreshDependencies() : set({ deps: [] });
+  }
   const r = await request({ type: "projectSystems" });
   if (r.type !== "systems") return;
   set({ systems: r.systems });
@@ -302,7 +306,7 @@ export function dependencyNames(systems: SystemInfo[]) {
 
 export async function refreshDependencies() {
   const names = dependencyNames(get().systems);
-  if (names.length === 0) return set({ deps: [] });
+  if (names.length === 0 && hasFeature("systems")) return set({ deps: [] });
   const r = await backend.request({ type: "dependencies", names }).catch(() => null);
   if (r?.type === "dependencies") set({ deps: r.deps });
 }
@@ -383,7 +387,7 @@ export function failedTests(nodes: TestNode[]): TestNode[] {
 export async function rerunTests(tests: TestNode[]) {
   const current = get().tests;
   if (!current || get().testing || tests.length === 0) return;
-  if (tests.some((t) => t.framework === "rove")) return testSystem(current.system);
+  if (tests.some((t) => t.framework === "rove" || t.framework === "rackunit")) return testSystem(current.system);
   set({ testing: tests.length === 1 ? tests[0].name : `${tests.length} tests`, bottom: "tests" });
   try {
     const r = await lisp({ op: "rerunTests", tests: tests.map((t) => ({ framework: t.framework, id: t.id! })) });
@@ -533,6 +537,7 @@ export function filesChangedForImage() {
 export async function installDeps() {
   set({ bottom: "output" });
   await runTask("install dependencies", { type: "installDeps" });
+  if (!hasFeature("systems")) await refreshDependencies();
 }
 
 export async function listDir(path: string) {

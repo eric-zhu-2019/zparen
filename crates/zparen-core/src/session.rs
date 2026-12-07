@@ -225,7 +225,8 @@ pub fn find_racket() -> PathBuf {
     find_program("ZPAREN_RACKET", &["racket"])
 }
 
-fn find_program(var: &str, names: &[&str]) -> PathBuf {
+/// The program in `$VAR`, else the first of NAMES on the path or in the usual install folders.
+pub fn find_program(var: &str, names: &[&str]) -> PathBuf {
     if let Some(p) = std::env::var_os(var) {
         return PathBuf::from(p);
     }

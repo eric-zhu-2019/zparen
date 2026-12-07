@@ -274,3 +274,70 @@ fn the_racket_server_exits_when_its_input_closes() {
     let _ = child.kill();
     panic!("the server still runs 5 s after stdin closed");
 }
+
+const TESTED: &str = "#lang racket/base\n(provide add)\n(define (add a b) (+ a b))\n(module+ test\n  (require rackunit)\n  (test-case \"adds\" (check-equal? (add 1 2) 3))\n  (test-case \"breaks\" (check-equal? (add 1 2) 4))\n  (check-true #t))\n";
+
+fn package(name: &str) -> PathBuf {
+    let root = project(name);
+    std::fs::write(root.join("info.rkt"), "#lang info\n(define collection \"pkg\")\n(define deps '(\"base\"))\n(define build-deps '(\"rackunit-lib\" (\"zparen-no-such-package\" #:version \"1.0\")))\n").unwrap();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/add.rkt"), TESTED).unwrap();
+    root
+}
+
+#[tokio::test]
+async fn a_racket_package_lists_its_dependencies_and_runs_its_tests() {
+    let Some(_) = config() else { return };
+    let root = package("pkg");
+    let wb = Workbench::new(SessionConfig::new(resources()));
+    wb.handle(Request::OpenProject { root: root.display().to_string() }).await.unwrap();
+    assert_eq!(wb.status().await.project.unwrap().managers, vec![zparen_core::project::DepManager::Raco]);
+    wb.handle(Request::StartSession).await.unwrap();
+    let Response::Dependencies { deps } = wb.handle(Request::Dependencies { names: vec![] }).await.unwrap() else { panic!() };
+    let listed: Vec<(&str, &str, bool)> = deps.iter().map(|d| (d.name.as_str(), d.version.as_str(), d.installed)).collect();
+    assert_eq!(listed, [("base", "", true), ("rackunit-lib", "", true), ("zparen-no-such-package", "1.0", false)]);
+
+    let has_rackunit = std::process::Command::new(find_racket()).args(["-l", "racket/base", "-l", "rackunit", "-e", "1"]).output().unwrap().status.success();
+    let Response::Lisp { reply: Reply::Tests(run) } = wb.handle(Request::Lisp { op: Op::RunTests { system: "pkg".into() } }).await.unwrap() else { panic!() };
+    if !has_rackunit {
+        eprintln!("skipped the test run: rackunit is not installed");
+        return wb.stop().await;
+    }
+    assert_eq!((run.passed, run.failed), (2, 1), "{run:?}");
+    let suite = &run.tests[0];
+    assert_eq!(suite.name, "tests/add.rkt".replace('/', std::path::MAIN_SEPARATOR_STR));
+    let names: Vec<&str> = suite.children.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["adds", "breaks", "1 check outside a test-case"]);
+    assert!(suite.children[1].message.as_deref().unwrap_or_default().contains("expected:   4"), "{:?}", suite.children[1].message);
+    wb.stop().await;
+}
+
+#[tokio::test]
+async fn a_module_loads_from_compiled_the_second_time() {
+    let Some(cfg) = config() else { return };
+    let root = project("compiled");
+    let big: String = (0..400).map(|i| format!("(define (f{i} x) (for/list ([j (in-range x)]) (* j {i})))\n")).collect();
+    std::fs::write(root.join("main.rkt"), format!("#lang racket\n{big}")).unwrap();
+    let main = main_rkt(&root);
+    let mut firsts = Vec::new();
+    let mut seconds = Vec::new();
+    for _ in 0..5 {
+        let _ = std::fs::remove_dir_all(root.join("compiled"));
+        let s = Session::start(&cfg).await.expect("racket starts");
+        let t = Instant::now();
+        run(&s.conn, Op::LoadFile { path: main.clone() }).await;
+        firsts.push(t.elapsed());
+        s.stop().await;
+        let s = Session::start(&cfg).await.expect("racket starts");
+        let t = Instant::now();
+        run(&s.conn, Op::LoadFile { path: main.clone() }).await;
+        seconds.push(t.elapsed());
+        assert_eq!(run(&s.conn, eval("(f3 3)")).await, value("'(0 3 6)"), "the module answers after a compiled load");
+        s.stop().await;
+    }
+    firsts.sort();
+    seconds.sort();
+    eprintln!("load with compiling median {:?}, from compiled/ median {:?}", firsts[2], seconds[2]);
+    assert!(root.join("compiled").is_dir());
+    assert!(seconds[2] < firsts[2], "{firsts:?} {seconds:?}");
+}

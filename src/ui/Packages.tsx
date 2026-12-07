@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as actions from "../actions";
 import type { Dependency } from "../protocol/Dependency";
-import { useStore } from "../store";
+import { hasFeature, useStore } from "../store";
 import { DependencyPicker } from "./Dependencies";
 import { Icon } from "./Icon";
 
@@ -10,9 +10,12 @@ const SOURCE: Record<Dependency["source"], string> = {
   quicklisp: "Quicklisp",
   local: "local",
   missing: "missing",
+  raco: "raco pkg",
+  akku: "Akku",
 };
 
 function state(d: Dependency) {
+  if (d.source === "raco" || d.source === "akku") return d.installed ? "Installed" : "Not installed. Install Dependencies installs it";
   if (d.source === "missing") return "Nothing provides it yet; Load fetches it if the manager can";
   if (d.loaded) return "Loaded";
   return d.installed ? "Installed, not loaded" : "Not downloaded yet";
@@ -53,8 +56,55 @@ function VersionMenu({ dep, onClose }: { dep: Dependency; onClose: () => void })
   );
 }
 
+/**
+ * The packages a Racket project's info.rkt or a Chez project's Akku.manifest
+ * lists. The file is the place to change them, so the panel shows them and installs the missing.
+ */
+function ManifestPackages() {
+  const project = useStore((s) => s.status.project);
+  const deps = useStore((s) => s.deps);
+  const racket = !!project?.managers.some((m) => m.kind === "raco");
+  const file = racket ? "info.rkt" : "Akku.manifest";
+  return (
+    <div className="packages" data-testid="packages">
+      <div className="packages-bar">
+        <button className="btn" disabled={!deps.some((d) => !d.installed)} onClick={() => void actions.installDeps()}>
+          <Icon name="download" size={11} /> Install
+        </button>
+        <span className="grow" />
+        <button className="icon-btn" title="Refresh" onClick={() => void actions.refreshSystems()}>
+          <Icon name="refresh" size={12} />
+        </button>
+      </div>
+      {deps.length === 0 ? (
+        <div className="packages-empty">{file} lists no packages yet.</div>
+      ) : (
+        <ul className="packages-list">
+          {deps.map((d) => (
+            <li key={d.name} className="pkg listed" data-testid={`dep-${d.name}`}>
+              <div className="pkg-line">
+                <span className={`dot ${d.installed ? "ready" : "failed"}`} title={state(d)} />
+                <span className="pkg-name">{d.name}</span>
+                <span className="pkg-version" title={state(d)}>
+                  {d.version || "—"}
+                </span>
+                <span className={`pkg-source ${d.installed ? d.source : "missing"}`}>{d.installed ? SOURCE[d.source] : "not installed"}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The project's dependencies: where each comes from, in which version, and what to do with it. */
 export function PackagesPanel() {
+  const systems = useStore((s) => hasFeature("systems", s));
+  return systems ? <SystemPackages /> : <ManifestPackages />;
+}
+
+function SystemPackages() {
   const project = useStore((s) => s.status.project);
   const systems = useStore((s) => s.systems);
   const deps = useStore((s) => s.deps);

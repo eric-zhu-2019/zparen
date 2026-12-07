@@ -18,6 +18,10 @@ pub enum DepManager {
     Vendor { dirs: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Quicklisp { setup: String },
+    /// Racket's package manager, for the packages a Racket project's info.rkt lists.
+    Raco,
+    /// Akku, for the packages a Chez project's Akku.manifest lists.
+    Akku,
 }
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
@@ -175,6 +179,12 @@ impl Project {
         let language = ProjectLanguage::detect(root);
         let mut managers = Vec::new();
         if language != ProjectLanguage::CommonLisp {
+            if language == ProjectLanguage::Racket && root.join("info.rkt").is_file() {
+                managers.push(DepManager::Raco);
+            }
+            if language == ProjectLanguage::Chez && root.join("Akku.manifest").is_file() {
+                managers.push(DepManager::Akku);
+            }
             return Project { root: root.display().to_string(), name: name_of(root), language, managers };
         }
         if root.join("qlfile").is_file() {
@@ -224,6 +234,8 @@ impl Project {
                     load(runtime),
                 ])),
                 DepManager::Vendor { dirs } => trees.extend(dirs.iter().map(|d| tree(d))),
+                // Scheme projects run no SBCL setup.
+                DepManager::Raco | DepManager::Akku => {}
             }
         }
         forms.push(Sexp::list([Sexp::sym("uiop:chdir"), dir(&self.root)]));
@@ -255,6 +267,7 @@ impl Project {
             DepManager::Ocicl { .. } if Path::new(&self.root).join("ocicl.csv").is_file() => {
                 Some(vec!["ocicl".into(), "install".into()])
             }
+            DepManager::Akku => Some(vec!["akku".into(), "install".into()]),
             _ => None,
         })
     }
@@ -535,6 +548,10 @@ mod tests {
         assert_eq!(at("lang-chez-src", &["src/points.sls"]).language, ProjectLanguage::Chez);
         let chez = at("lang-chez-managers", &["main.ss"]);
         assert!(chez.managers.is_empty(), "a Chez project has no Common Lisp dependency managers: {:?}", chez.managers);
+        assert_eq!(at("lang-chez-akku", &["main.ss", "Akku.manifest"]).managers, vec![DepManager::Akku]);
+        assert_eq!(at("lang-racket-pkg", &["main.rkt", "info.rkt"]).managers, vec![DepManager::Raco]);
+        assert!(at("lang-racket-bare", &["main.rkt"]).managers.is_empty(), "a Racket folder with no info.rkt is no package");
+        assert!(!at("lang-cl-info", &["app.asd", "info.rkt", "Akku.manifest"]).managers.iter().any(|m| matches!(m, DepManager::Raco | DepManager::Akku)));
     }
 
     #[test]

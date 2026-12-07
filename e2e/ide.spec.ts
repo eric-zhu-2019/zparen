@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KEY, MAC, shown } from "./keys";
@@ -3138,4 +3138,63 @@ test("a new Racket project runs its module, calls a private function from the RE
   await replEval(page, "(+ 1 2)");
   await expect(page.locator(".repl-buffer .cm-line", { hasText: /^3$/ }), "the REPL answers again after Abort").toBeVisible();
   await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
+});
+
+test("a Racket package lists the packages its info.rkt names and runs its test submodules", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-pkg");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const root = join(parent, "racket-pkg");
+  writeFileSync(join(root, "info.rkt"), `#lang info\n(define collection "racket-pkg")\n(define deps '("base"))\n(define build-deps '("rackunit-lib" "zparen-no-such-package"))\n`);
+  writeFileSync(
+    join(root, "main.rkt"),
+    `#lang racket/base\n(provide greet)\n(define (greet name) (string-append "Hello, " name "!"))\n(module+ test\n  (require rackunit)\n  (test-case "greets" (check-equal? (greet "Racket") "Hello, Racket!"))\n  (test-case "greets plainly" (check-equal? (greet "Racket") "Hello, Racket")))\n`,
+  );
+
+  await page.locator(".sidebar-modes").getByRole("button", { name: "Packages" }).click();
+  await page.getByTestId("packages").getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("dep-rackunit-lib"), "an installed package says where it comes from").toContainText("raco pkg");
+  await expect(page.getByTestId("dep-zparen-no-such-package"), "a package Racket lacks says so").toContainText("not installed");
+  await expect(page.getByTestId("packages").getByRole("button", { name: "Install" })).toBeEnabled();
+  await save("racket-deps.png");
+
+  await page.locator(".editor-host .cm-content").click();
+  await page.keyboard.press(KEY.test);
+  const tests = page.getByTestId("tests");
+  await expect(tests.locator(".summary")).toContainText("1 passed1 failed", { timeout: 60_000 });
+  await expect(tests.locator(".test-row.suite .name")).toHaveText("main.rkt");
+  await save("racket-tests.png");
+  await page.locator(".panel-tab", { hasText: "REPL" }).click();
+  await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
+});
+
+test("a Chez project imports a library from its src folder", async ({ page }) => {
+  test.skip(!chezInstalled, "Chez Scheme is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("chez-src");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Chez Scheme" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const root = join(parent, "chez-src");
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src/shapes.sls"), "(library (shapes)\n  (export area)\n  (import (rnrs))\n\n  (define (area w h)\n    (* w h)))\n");
+  writeFileSync(join(root, "main.ss"), "(import (rnrs) (shapes))\n\n(display (area 6 7))\n(newline)\n");
+  await expect(page.locator(".editor-host"), "the clean buffer follows the file").toContainText("(area 6 7)");
+  await page.locator(".editor-host .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator(".repl-buffer"), "main.ss imports (shapes) from src/ and runs it").toContainText("42");
+  await replEval(page, "(area 2 3)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^6$/ })).toBeVisible();
+  await save("chez-src.png");
 });
