@@ -231,6 +231,12 @@ textarea {
   background: var(--bg-hover);
   color: var(--text);
 }
+/* In place of the package pop-up, for a language without packages. */
+.titlebar .prompt-name {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 12px;
+}
 /* The title bar dims while the window is in the background, as the system's does. */
 :root[data-inactive] .titlebar > :not(.spacer) {
   opacity: 0.5;
@@ -404,6 +410,10 @@ textarea {
 .icon-btn:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+.icon-btn[aria-pressed="true"] {
+  background: var(--bg-hover);
+  color: var(--accent);
 }
 .kbd {
   font-family: var(--sans);
@@ -687,6 +697,9 @@ button.image-chip:hover {
 .cm-editor { --indent-guide: color-mix(in srgb, var(--text-faint) 35%, transparent); }
 /* Parens parinfer moves keep their depth color, faded. */
 .cm-paren-trail { opacity: 0.45; }
+/* lambda shown as λ: the text shrinks to nothing and λ is drawn in its place, in the text's color. */
+.cm-lambda { font-size: 0; }
+.cm-lambda::before { content: "λ"; font-size: var(--editor-font-size); }
 
 /* Lisp tokens, from src/editor/lispSyntax.ts: the editor, the REPL, and code shown in
    the assistant, the Learn panel and the Markdown preview all use these. */
@@ -3720,6 +3733,8 @@ button.image-chip:hover {
   max-width: 14ch;
 }
 .pkg-source {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 10px;
   padding: 0 6px;
   border-radius: 999px;
@@ -3738,9 +3753,80 @@ button.image-chip:hover {
 .pkg:focus-within .pkg-actions {
   display: inline-flex;
 }
-.pkg:hover .pkg-source,
-.pkg:focus-within .pkg-source {
+.pkg:not(.listed):hover .pkg-source,
+.pkg:not(.listed):focus-within .pkg-source {
   display: none;
+}
+.dependency-picker .palette-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dependency-picker .palette-title .select {
+  margin-left: auto;
+}
+.dep-tree ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 14px;
+}
+.dep-tree .dep-node {
+  padding: 0;
+}
+.dep-tree .pkg-line {
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.dep-tree .pkg-line:hover {
+  background: var(--bg-hover);
+}
+.dep-toggle {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.dep-toggle svg {
+  transition: transform 0.12s;
+}
+.dep-toggle.open svg {
+  transform: rotate(90deg);
+}
+.dep-tree-note {
+  padding: 0 12px 6px;
+}
+.pkg-runtime {
+  padding: 0 12px 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.pkg-warning {
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.pkg-warning code {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.pkg-problem {
+  padding-left: 14px;
+  color: var(--warning);
+  font-size: 11px;
 }
 .pkg-users {
   padding-left: 14px;
@@ -4439,7 +4525,8 @@ body.resizing * {
   line-height: 1.45;
 }
 @media (prefers-reduced-motion: reduce) {
-  .learn-disclosure .chev {
+  .learn-disclosure .chev,
+  .dep-toggle svg {
     transition: none;
   }
 }

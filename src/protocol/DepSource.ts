@@ -3,4 +3,4 @@
 /**
  * Where a dependency comes from.
  */
-export type DepSource = "ocicl" | "quicklisp" | "local" | "missing";
+export type DepSource = "ocicl" | "quicklisp" | "local" | "missing" | "raco" | "akku";

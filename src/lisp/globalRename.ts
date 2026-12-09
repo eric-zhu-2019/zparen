@@ -2,6 +2,7 @@
 // one as the reader would, so only the ones that are that symbol get renamed.
 
 import { packageAt } from "./forms";
+import type { Syntax } from "./syntax";
 import { forms, type Node, parse } from "./tree";
 
 /**
@@ -40,7 +41,7 @@ function nameStart(token: string): number | null {
 }
 
 /** Every token in `text` whose name, ignoring case, is `name`. */
-export function candidates(text: string, path: string, name: string): Candidate[] {
+export function candidates(syntax: Syntax, text: string, path: string, name: string): Candidate[] {
   const want = name.toLowerCase();
   const out: Candidate[] = [];
   const add = (n: Node, pkg: string, designator: boolean) => {
@@ -79,7 +80,7 @@ export function candidates(text: string, path: string, name: string): Candidate[
       walk(n.children);
     }
   };
-  walk(parse(text));
+  walk(parse(syntax, text));
   return out;
 }
 

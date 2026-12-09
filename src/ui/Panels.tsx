@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as actions from "../actions";
-import { activeDebugger, set, useStore, type State } from "../store";
+import { activeDebugger, hasFeature, lispVersionLabel, projectLanguage, set, useStore, type State } from "../store";
 import { Chat } from "./Chat";
 import { DebuggerPanel } from "./Debugger";
 import { DocsPanel } from "./Docs";
@@ -188,13 +188,14 @@ function Problems() {
 /** Says when Lisp died or failed to start, why, and offers to start it again. */
 function SessionBanner() {
   const session = useStore((s) => s.status.session);
+  const runtime = useStore((s) => projectLanguage(s).runtime);
   const [details, setDetails] = useState(false);
   if (session.state !== "exited" && session.state !== "failed") return null;
   const [first, ...rest] = session.message.split("\n");
   return (
     <div className="session-banner" role="alert" data-testid="session-banner">
       <div className="session-banner-row">
-        <strong>{session.state === "exited" ? "Lisp stopped." : "Lisp did not start."}</strong>
+        <strong>{session.state === "exited" ? `${runtime} stopped.` : `${runtime} did not start.`}</strong>
         <span className="session-banner-why">{first}</span>
         <span className="grow" />
         {rest.length > 0 && (
@@ -203,7 +204,7 @@ function SessionBanner() {
           </button>
         )}
         <button className="btn primary" onClick={actions.restartSession}>
-          Restart Lisp
+          Restart {runtime}
         </button>
       </div>
       {details && <pre className="session-banner-output">{rest.join("\n")}</pre>}
@@ -226,6 +227,7 @@ export function BottomPanel() {
   const profiled = useStore((s) => s.profile !== null);
   const tested = useStore((s) => s.tests !== null);
   const shownTask = useStore((s) => (s.activeTask ? s.tasks[s.activeTask] : undefined));
+  const has = { tests: useStore((s) => hasFeature("tests", s)), trace: useStore((s) => hasFeature("trace", s)), profile: useStore((s) => hasFeature("profile", s)), threads: useStore((s) => hasFeature("threads", s)) };
   const clears: Record<State["bottom"], { title: string; can: boolean; run: () => unknown }> = {
     repl: { title: `Clear REPL (${shortcut("repl-clear")}${platform.mac ? " or ⌃L" : ""})`, can: true, run: actions.clearRepl },
     problems: { title: "Clear Problems", can: problemCount > 0, run: actions.clearProblems },
@@ -249,17 +251,23 @@ export function BottomPanel() {
         <button className={`panel-tab ${bottom === "output" ? "active" : ""}`} onClick={() => set({ bottom: "output" })}>
           Output {running && <span className="dot starting" />}
         </button>
-        <button className={`panel-tab ${bottom === "tests" ? "active" : ""}`} onClick={() => set({ bottom: "tests" })}>
-          Tests {testing ? <span className="dot starting" /> : failedTests > 0 && <span className="count-badge failed">{failedTests}</span>}
-        </button>
-        <button className={`panel-tab ${bottom === "trace" ? "active" : ""}`} onClick={() => set({ bottom: "trace" })}>
-          Trace {traced > 0 && <span className="count-badge">{traced}</span>}
-        </button>
-        <button className={`panel-tab ${bottom === "profile" ? "active" : ""}`} onClick={() => set({ bottom: "profile" })}>
-          Profile {profiling && <span className="dot starting" />}
-        </button>
+        {has.tests && (
+          <button className={`panel-tab ${bottom === "tests" ? "active" : ""}`} onClick={() => set({ bottom: "tests" })}>
+            Tests {testing ? <span className="dot starting" /> : failedTests > 0 && <span className="count-badge failed">{failedTests}</span>}
+          </button>
+        )}
+        {has.trace && (
+          <button className={`panel-tab ${bottom === "trace" ? "active" : ""}`} onClick={() => set({ bottom: "trace" })}>
+            Trace {traced > 0 && <span className="count-badge">{traced}</span>}
+          </button>
+        )}
+        {has.profile && (
+          <button className={`panel-tab ${bottom === "profile" ? "active" : ""}`} onClick={() => set({ bottom: "profile" })}>
+            Profile {profiling && <span className="dot starting" />}
+          </button>
+        )}
         <span className="grow" />
-        {bottom === "repl" && (
+        {bottom === "repl" && has.threads && (
           <button className="icon-btn" title="New REPL, in a thread of its own" disabled={!ready} onClick={actions.newRepl}>
             <Icon name="plus" size={12} />
           </button>
@@ -301,6 +309,7 @@ export function BottomPanel() {
 
 export function StatusBar() {
   const status = useStore((s) => s.status.session);
+  const runtime = useStore((s) => projectLanguage(s).runtime);
   const hint = useStore((s) => s.hint);
   const vimMode = useStore((s) => s.vimMode);
   const chord = useStore((s) => s.chord);
@@ -346,14 +355,14 @@ export function StatusBar() {
       )}
       <span>
         {status.state === "ready"
-          ? `SBCL ${status.version}`
+          ? lispVersionLabel(status.version)
           : status.state === "failed"
-            ? "Lisp failed to start"
+            ? `${runtime} failed to start`
             : status.state === "exited"
-              ? "Lisp stopped"
+              ? `${runtime} stopped`
               : status.state === "starting"
-                ? "Lisp starting…"
-                : "Lisp stopped"}
+                ? `${runtime} starting…`
+                : `${runtime} stopped`}
       </span>
     </footer>
   );

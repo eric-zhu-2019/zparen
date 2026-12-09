@@ -19,10 +19,16 @@ import type { NewDeps } from "./protocol/NewDeps";
 import type { NewLanguage } from "./protocol/NewLanguage";
 import type { Note } from "./protocol/Note";
 import { useSettings } from "./settings";
+import { languageOf } from "./language";
 import type { SystemInfo } from "./protocol/SystemInfo";
 import { addDependency as addDep, removeDependency as removeDep } from "./lisp/asd";
+import { type AkkuList, type RacketList, addAkkuPackage, addRacketPackage, removeAkkuPackage, removeRacketPackage } from "./lisp/manifest";
+import type { CatalogPackage } from "./protocol/CatalogPackage";
+import type { DepNode } from "./protocol/DepNode";
 import { definitionOf, definitions } from "./lisp/tree";
 import { packageAt, topLevelForms } from "./lisp/forms";
+import { COMMON_LISP, type Syntax } from "./lisp/syntax";
+import { syntaxOf } from "./editor/syntax";
 import { defineStub, explainRequest, parseSummary, type Summary, type SummaryFrame } from "./ui/debuggerSummary";
 import { putInRepl } from "./ui/replBuffer";
 import {
@@ -30,8 +36,11 @@ import {
   appendTranscript,
   emptyPanes,
   get,
+  hasFeature,
+  projectLanguage,
   settlePanes,
   set,
+  lispVersionLabel,
   threadKey,
   withItem,
   withoutTab,
@@ -80,7 +89,7 @@ const lispString = (s: string) => `"${s.replace(/[\\"]/g, "\\$&")}"`;
 /** Sends a file's breakpoints to Lisp, which installs them on the code compiled from it. */
 export async function syncBreakpoints(path: string) {
   const list = get().breakpoints[path];
-  if (!list || get().status.session.state !== "ready") return;
+  if (!list || get().status.session.state !== "ready" || !hasFeature("restarts")) return;
   const tab = get().tabs.find((t) => t.path === path);
   const label = (b: { from: number; to: number }) => {
     const text = (tab?.text.slice(b.from, b.to) ?? "").replace(/\s+/g, " ");
@@ -119,6 +128,7 @@ export async function restartSession() {
 }
 
 export async function refreshPackages() {
+  if (!hasFeature("packages")) return set({ packages: [] });
   const r = await lisp({ op: "listPackages" });
   if (r.kind === "names") set({ packages: r.items });
 }
@@ -252,12 +262,15 @@ export async function requestOpenProject(root?: string) {
   await openProject(dir);
 }
 
+/** The file a new project opens on, as `project::create` writes it. */
+const MAIN_FILE: Record<NewLanguage, string> = { lisp: "src/main.lisp", coalton: "src/main.ct", chez: "main.ss", racket: "main.rkt" };
+
 /** Creates and opens a project; false when the user chose to stay in the open one. */
 export async function newProject(parent: string, name: string, deps: NewDeps = "quicklisp", language: NewLanguage = "lisp") {
   if (!(await leaveProject())) return false;
   const r = await request({ type: "newProject", parent, name, deps, language });
   if (r.type !== "project") return false;
-  await adoptNewProject(r.project.root, `src/main.${language === "coalton" ? "ct" : "lisp"}`);
+  await adoptNewProject(r.project.root, MAIN_FILE[language]);
   return true;
 }
 
@@ -279,6 +292,11 @@ export async function closeProject() {
 }
 
 export async function refreshSystems() {
+  // A Racket package or an Akku project has dependencies but no systems.
+  if (!hasFeature("systems")) {
+    set({ systems: [] });
+    return hasFeature("dependencies") ? refreshDependencies() : set({ deps: [] });
+  }
   const r = await request({ type: "projectSystems" });
   if (r.type !== "systems") return;
   set({ systems: r.systems });
@@ -293,7 +311,7 @@ export function dependencyNames(systems: SystemInfo[]) {
 
 export async function refreshDependencies() {
   const names = dependencyNames(get().systems);
-  if (names.length === 0) return set({ deps: [] });
+  if (names.length === 0 && hasFeature("systems")) return set({ deps: [] });
   const r = await backend.request({ type: "dependencies", names }).catch(() => null);
   if (r?.type === "dependencies") set({ deps: r.deps });
 }
@@ -374,7 +392,7 @@ export function failedTests(nodes: TestNode[]): TestNode[] {
 export async function rerunTests(tests: TestNode[]) {
   const current = get().tests;
   if (!current || get().testing || tests.length === 0) return;
-  if (tests.some((t) => t.framework === "rove")) return testSystem(current.system);
+  if (tests.some((t) => t.framework === "rove" || t.framework === "rackunit")) return testSystem(current.system);
   set({ testing: tests.length === 1 ? tests[0].name : `${tests.length} tests`, bottom: "tests" });
   try {
     const r = await lisp({ op: "rerunTests", tests: tests.map((t) => ({ framework: t.framework, id: t.id! })) });
@@ -476,7 +494,7 @@ export async function updateDeps() {
 export const imageSystems = () => get().systems.map((s) => s.name).filter((n) => !/\/tests?$|-tests?$/.test(n));
 
 export async function refreshImage() {
-  if (!get().status.project) return set({ image: undefined });
+  if (!get().status.project || !hasFeature("image")) return set({ image: undefined });
   const r = await backend.request({ type: "image" }).catch(() => null);
   if (r?.type === "image") set({ image: r.image });
 }
@@ -519,6 +537,60 @@ export function autoImageFinished(ok: boolean) {
 
 export function filesChangedForImage() {
   autoFailed = false;
+}
+
+/** The file that lists a Racket package's or an Akku project's packages, and whether it is Racket's. */
+function manifestFile() {
+  const project = get().status.project;
+  if (!project) return null;
+  const racket = project.managers.some((m) => m.kind === "raco");
+  return { path: `${project.root.replace(/\/$/, "")}/${racket ? "info.rkt" : "Akku.manifest"}`, racket };
+}
+
+/** The Racket catalog's or the Akku index's packages that match `query`; null when it cannot be reached. */
+export async function findPackages(query: string): Promise<CatalogPackage[] | null> {
+  const r = await request({ type: "findPackages", query });
+  return r.type === "catalogPackages" ? r.items : null;
+}
+
+/** Adds a package to info.rkt or Akku.manifest, then installs the packages that are missing. */
+export async function addPackage(pkg: CatalogPackage, list: RacketList | AkkuList) {
+  const file = manifestFile();
+  const text = file && (await readText(file.path));
+  if (!file || text === null) return;
+  const next = file.racket
+    ? addRacketPackage(text, pkg.name, list as RacketList)
+    : addAkkuPackage(text, pkg.name, pkg.version ? `^${pkg.version}` : "*", list as AkkuList);
+  if (next === null) {
+    appendTranscript({ kind: "notice", tone: "error", text: "Akku.manifest has no akku-package form ZParen can edit." });
+    return;
+  }
+  if (next !== text) await writeText(file.path, next);
+  await refreshSystems();
+  if (get().deps.some((d) => !d.installed)) await installDeps();
+  await refreshSystems();
+}
+
+/** Removes a package from info.rkt or Akku.manifest. The package stays installed, for other projects. */
+export async function removePackage(name: string) {
+  const file = manifestFile();
+  const text = file && (await readText(file.path));
+  if (!file || text === null) return;
+  const next = file.racket ? removeRacketPackage(text, name) : removeAkkuPackage(text, name);
+  if (next !== text) await writeText(file.path, next);
+  await refreshSystems();
+}
+
+/** The project's packages and what each depends on; null when the Akku index cannot be reached. */
+export async function dependencyTree(): Promise<DepNode[] | null> {
+  const r = await request({ type: "dependencyTree" });
+  return r.type === "dependencyTree" ? r.roots : null;
+}
+
+/** The catalogs raco pkg installs from, in order; empty outside a Racket project. */
+export async function packageCatalogs(): Promise<string[]> {
+  const r = await request({ type: "packageCatalogs" });
+  return r.type === "packageCatalogs" ? r.catalogs : [];
 }
 
 export async function installDeps() {
@@ -858,7 +930,7 @@ export function trackLoadedFiles() {
 
 async function recordLoadedFiles() {
   const root = get().status.project?.root;
-  if (!root || get().status.session.state !== "ready") return;
+  if (!root || get().status.session.state !== "ready" || !hasFeature("systems")) return;
   // Which systems are loaded changes too, and a changed .asd of a loaded one asks for a load.
   void refreshSystems();
   const r = await backend.request({ type: "lisp", op: { op: "eval", form: `(zparen::loaded-source-files ${lispString(root)})`, package: "COMMON-LISP-USER" } }).catch(() => null);
@@ -899,7 +971,7 @@ const compiledForms = new Map<string, Set<string>>();
 /** Per file, the whole text its changed forms were last compiled from. */
 const lastCompiled = new Map<string, string>();
 
-const formTexts = (text: string) => topLevelForms(text).map((f) => text.slice(f.from, f.to));
+const formTexts = (text: string) => topLevelForms(COMMON_LISP, text).map((f) => text.slice(f.from, f.to));
 
 /** Records that Lisp now has the forms of `text`, as after compiling the whole file. */
 export function compiledAll(path: string, text: string) {
@@ -914,6 +986,13 @@ export function flash(text: string, tone: "info" | "error" = "info") {
 /** Source the image compiles: .lisp files, and Coalton's .ct and .coal files, which are Lisp syntax. */
 const isLispSource = (path: string) => /\.(lisp|ct|coal)$/.test(path);
 
+/** Whether the running program reads PATH: Lisp source for SBCL, or the Scheme files of a Chez or Racket project. */
+const checkable = (path: string) => {
+  if (isLispSource(path)) return true;
+  const language = languageOf(path);
+  return !!language && language.runtime !== "Lisp" && language.runtime === projectLanguage().runtime;
+};
+
 /**
  * Compiles, in file order, the top-level forms of `text` that Lisp does not
  * have, so Lisp keeps up with the file without recompiling all of it. Lisp has
@@ -924,7 +1003,7 @@ const isLispSource = (path: string) => /\.(lisp|ct|coal)$/.test(path);
 async function compileChangedForms(path: string, text: string, source = "") {
   if (!isLispSource(path) || get().status.session.state !== "ready") return;
   const baseline = compiledForms.get(path) ?? new Set<string>();
-  const changed = topLevelForms(text)
+  const changed = topLevelForms(COMMON_LISP, text)
     .map((f) => ({ ...f, text: text.slice(f.from, f.to) }))
     .filter((f) => !baseline.has(f.text) && !/^\(\s*(cl:|common-lisp:)?in-package\s/i.test(f.text));
   if (changed.length === 0) return;
@@ -958,7 +1037,7 @@ async function compileChangedForms(path: string, text: string, source = "") {
 
 /** A form's name for a message: what it defines, or how it starts. */
 function definitionOfForm(text: string) {
-  const d = definitions(text)[0];
+  const d = definitions(COMMON_LISP, text)[0];
   return d ? d.name.toLowerCase() : `${text.replace(/\s+/g, " ").slice(0, 24)}…`;
 }
 
@@ -993,7 +1072,7 @@ export function readOnlyFile(path: string) {
  * loaded, and the compiler's warnings replace the file's notes.
  */
 export function checkSoon(path: string, delay = 600) {
-  if (!useSettings.getState().liveCheck || !isLispSource(path) || !inProject(path) || get().status.session.state !== "ready") return;
+  if (!useSettings.getState().liveCheck || !checkable(path) || !inProject(path) || get().status.session.state !== "ready") return;
   clearTimeout(checkTimers.get(path));
   checkTimers.set(path, setTimeout(() => void checkNow(path), delay));
 }
@@ -1099,14 +1178,14 @@ export async function showDefinition(name: string, pkg: string) {
   if (!(await findDefinition(name, pkg))) appendTranscript({ kind: "notice", tone: "info", text: `No definition of ${name} found` });
 }
 
-export async function findDefinition(name: string, pkg: string, from?: { path: string; text: string }) {
+export async function findDefinition(name: string, pkg: string, from?: { path: string; text: string; syntax: Syntax }) {
   const r = await lisp({ op: "findDefinitions", name, package: pkg }).catch(() => null);
   if (r?.kind === "definitions" && r.items.length) {
     const best = [...r.items].sort((a, b) => definitionRank(a.label) - definitionRank(b.label));
     for (const d of best) if (await goToLocation(d.location)) return true;
   }
   if (from) {
-    const offset = definitionOf(from.text, name);
+    const offset = definitionOf(from.syntax, from.text, name);
     if (offset !== null && (await navigate(from.path, offset))) return true;
   }
   const symbol = name.replace(/^.*?::?(?=[^:])/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1186,6 +1265,7 @@ export const codeChanged = () => set((s) => ({ codeVersion: s.codeVersion + 1 })
 
 /** The open debugger in plain words, or null when Lisp cannot say. */
 export async function debuggerSummary(dbg: Debugger): Promise<Summary | null> {
+  if (!hasFeature("restarts")) return null;
   const r = await lisp({ op: "debuggerSummary", thread: dbg.thread, root: get().status.project?.root ?? null }).catch(() => null);
   return r?.kind === "text" ? parseSummary(r.text) : null;
 }
@@ -1208,7 +1288,7 @@ export async function defineFunction(name: string, frame: SummaryFrame | null) {
     if (v && viewPath.get(v) === frame.file) {
       const doc = v.state.doc;
       const at = frame.line ? doc.line(Math.min(frame.line, doc.lines)).from : doc.length;
-      const form = topLevelForms(doc.toString()).find((r) => r.from <= at && at <= r.to);
+      const form = topLevelForms(syntaxOf(v.state), doc.toString()).find((r) => r.from <= at && at <= r.to);
       const end = form ? form.to : doc.length;
       const start = end + 2;
       v.dispatch({ changes: { from: end, insert: `\n\n${stub.text}` }, selection: { anchor: start + stub.from, head: start + stub.to }, scrollIntoView: true });
@@ -1324,7 +1404,7 @@ export async function copyDiagnostics() {
     .map((t) => (t.kind === "condition" ? `${t.type}: ${t.condition}` : t.kind === "notice" ? t.text : ""));
   const text = [
     "ZParen diagnostics",
-    `Lisp: ${session.state === "ready" ? `SBCL ${session.version}` : session.state === "failed" ? `failed to start: ${session.message}` : session.state === "exited" ? `exited: ${session.message}` : session.state}`,
+    `Lisp: ${session.state === "ready" ? lispVersionLabel(session.version) : session.state === "failed" ? `failed to start: ${session.message}` : session.state === "exited" ? `exited: ${session.message}` : session.state}`,
     `Project: ${s.status.project ? `${s.status.project.name} (${s.status.project.managers.map((m) => m.kind).join(", ") || "no dependency manager"})` : "none"}`,
     `System: ${navigator.userAgent}`,
     "",

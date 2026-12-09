@@ -10,14 +10,16 @@ import { lispCompletions, updateArglist } from "../editor/commands";
 import { docTips } from "../editor/hover";
 import { lispIndentation } from "../editor/indent";
 import { dimParenTrails } from "../editor/parenTrail";
+import { showLambda } from "../editor/lambda";
 import { semanticHeads } from "../editor/semantic";
 import { lisp } from "../editor/lisp";
+import { editorSyntax } from "../editor/syntax";
 import { lispPackage, lispRegionStart } from "../editor/region";
 import { configureVim } from "../editor/setup";
 import { structureExtension } from "../editor/structure";
 import { optionKeys, structuralKeymap } from "../editor/structural";
 import { useSettings } from "../settings";
-import { type State, type TranscriptItem, set, useStore, withItem } from "../store";
+import { projectLanguage, type State, type TranscriptItem, set, useStore, withItem } from "../store";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { Icon } from "./Icon";
 import { replMenu } from "./replMenu";
@@ -163,6 +165,8 @@ function ReplBuffer({ source, onSearch }: { source: Source; onSearch: () => void
   const searchRef = useRef(onSearch);
   searchRef.current = onSearch;
   const viewRef = useRef<EditorView | null>(null);
+  // The buffer reads and prompts in the project's language, so a new one is made when that changes.
+  const language = useStore((s) => projectLanguage(s));
   const [menu, setMenu] = useState<{ x: number; y: number; items: (ContextMenuItem | null)[] } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -237,10 +241,12 @@ function ReplBuffer({ source, onSearch }: { source: Source; onSearch: () => void
           // While Lisp reads raw text there is no Lisp region for parinfer to correct.
           lispRegionStart.of((s) => (now().reading ? s.doc.length : s.field(layout).inputStart)),
           lispPackage.of(() => now().package),
+          editorSyntax.of(language.syntax),
           history(),
           lisp(),
           semanticHeads,
           dimParenTrails,
+          showLambda,
           lispIndentation(() => useStore.getState().indentSpecs),
           EditorView.lineWrapping,
           // A drawn cursor, styled to be seen; the native caret is thin and pale.
@@ -315,7 +321,7 @@ function ReplBuffer({ source, onSearch }: { source: Source; onSearch: () => void
       viewRef.current = null;
       view.destroy();
     };
-  }, [source]);
+  }, [source, language]);
 
   return (
     <>

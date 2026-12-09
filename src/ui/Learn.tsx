@@ -2,6 +2,7 @@ import { Marked } from "marked";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { type Exercise, exercisesPassed, type Lesson, lessonBranch, lessonDone, lessonSource, LESSONS, LEVELS, type Progress, progress, projectLessons, startsProject } from "../learn/course";
 import { escapeHtml, highlightLispHtml } from "../editor/lispSyntax";
+import { COMMON_LISP } from "../lisp/syntax";
 import {
   abortMerge,
   addWaitingLesson,
@@ -44,7 +45,7 @@ function renderProse(md: string): { html: string; codes: string[] } {
         const i = codes.push(text) - 1;
         return `<div class="learn-code" tabindex="0" data-code="${i}"><div class="learn-code-actions">
 <button class="btn" data-copy="${i}" title="Copy the code">Copy</button>
-<button class="btn" data-run="${i}" title="Run it in the REPL (${displayKey("Mod-Enter")})">Run <kbd>${displayKey("Mod-Enter")}</kbd></button></div><pre>${highlightLispHtml(text)}</pre></div>`;
+<button class="btn" data-run="${i}" title="Run it in the REPL (${displayKey("Mod-Enter")})">Run <kbd>${displayKey("Mod-Enter")}</kbd></button></div><pre>${highlightLispHtml(COMMON_LISP, text)}</pre></div>`;
       },
     },
   });
@@ -358,7 +359,7 @@ function Card({ l, e, p, canCheck, why }: { l: Lesson; e: Exercise; p: Progress;
       {e.hint && shown[`hint:${e.key}`] && <Prose md={e.hint} className="learn-reveal" />}
       {shown[`solution:${e.key}`] && (
         <div className="learn-reveal code">
-          <pre dangerouslySetInnerHTML={{ __html: highlightLispHtml(e.solution) }} />
+          <pre dangerouslySetInnerHTML={{ __html: highlightLispHtml(COMMON_LISP, e.solution) }} />
           <span className="learn-dim">Shown here only. It is never written into your file.</span>
         </div>
       )}

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+flate2 = "1.1"
 tokio.workspace = true
 thiserror.workspace = true
 ts-rs = { version = "12", features = ["serde-json-impl"] }

@@ -9,4 +9,12 @@ version: string, source: DepSource,
 /**
  * Downloaded where the source keeps it.
  */
-installed: boolean, loaded: boolean, };
+installed: boolean, loaded: boolean, 
+/**
+ * The version installed, from the package itself; empty when unknown.
+ */
+installedVersion: string, 
+/**
+ * Why the installed package cannot be used, such as files compiled for another Racket; empty when nothing is known to be wrong.
+ */
+problem: string, };

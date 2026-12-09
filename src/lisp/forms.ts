@@ -1,14 +1,18 @@
 import type { AutodocArg } from "../protocol/AutodocArg";
+import type { Syntax } from "./syntax";
 
 const SYMBOL_CHAR = /[^\s()'"`,;|#]/;
 
-export function isSymbolChar(ch: string): boolean {
+/** Whether `ch` can be part of a symbol. Brackets can, except in a syntax that reads them as parentheses. */
+export function isSymbolChar(ch: string, syntax?: Syntax): boolean {
+  if (syntax?.squareBrackets && (ch === "[" || ch === "]")) return false;
   return SYMBOL_CHAR.test(ch) || ch === "#";
 }
 
 type Scan = { depth: number; inString: boolean; inComment: boolean; inBlock: number; inBar: boolean };
 
 function scan(
+  syntax: Syntax,
   text: string,
   from: number,
   to: number,
@@ -56,6 +60,7 @@ function scan(
     if (ch === ";") s.inComment = true;
     else if (ch === '"') s.inString = true;
     else if (ch === "|") s.inBar = true;
+    else if (syntax.squareBrackets && (ch === "[" || ch === "]")) visit(ch === "[" ? "(" : ")", i, s);
     else visit(ch, i, s);
   }
   return s;
@@ -63,10 +68,10 @@ function scan(
 
 export type Range = { from: number; to: number };
 
-export function topLevelForms(text: string): Range[] {
+export function topLevelForms(syntax: Syntax, text: string): Range[] {
   const forms: Range[] = [];
   let start = -1;
-  scan(text, 0, text.length, (ch, i, s) => {
+  scan(syntax, text, 0, text.length, (ch, i, s) => {
     if (ch === "(") {
       if (s.depth === 0) {
         start = i;
@@ -84,8 +89,8 @@ export function topLevelForms(text: string): Range[] {
   return forms;
 }
 
-export function formAtOrBefore(text: string, pos: number): Range | null {
-  const forms = topLevelForms(text);
+export function formAtOrBefore(syntax: Syntax, text: string, pos: number): Range | null {
+  const forms = topLevelForms(syntax, text);
   let best: Range | null = null;
   for (const f of forms) {
     if (f.from <= pos && pos <= f.to) return f;
@@ -103,20 +108,21 @@ export function packageAt(text: string, pos: number): string | null {
   return found ? found.toUpperCase() : null;
 }
 
-export function symbolAt(text: string, pos: number): (Range & { name: string }) | null {
+export function symbolAt(syntax: Syntax, text: string, pos: number): (Range & { name: string }) | null {
   let from = pos;
   let to = pos;
-  while (from > 0 && isSymbolChar(text[from - 1])) from--;
-  while (to < text.length && isSymbolChar(text[to])) to++;
+  while (from > 0 && isSymbolChar(text[from - 1], syntax)) from--;
+  while (to < text.length && isSymbolChar(text[to], syntax)) to++;
   if (from === to) return null;
   const name = text.slice(from, to).replace(/^#'/, "");
-  if (/^[0-9.+-]+$/.test(name)) return null;
+  // In Scheme, + - and ... name procedures and syntax. Only a number is not a name.
+  if (syntax.name === "common-lisp" ? /^[0-9.+-]+$/.test(name) : /^[+-]?\.?\d/.test(name)) return null;
   return { from, to, name };
 }
 
-export function enclosingLists(text: string, pos: number, from = 0): number[] {
+export function enclosingLists(syntax: Syntax, text: string, pos: number, from = 0): number[] {
   const stack: number[] = [];
-  scan(text, from, pos, (ch, i) => {
+  scan(syntax, text, from, pos, (ch, i) => {
     if (ch === "(") stack.push(i);
     else if (ch === ")") stack.pop();
   });
@@ -129,10 +135,10 @@ const CURSOR: AutodocArg = { cursor: true };
  * The call around `pos` in the shape `swank:autodoc` expects. Only the
  * innermost two levels are kept, enough for destructuring argument help.
  */
-export function autodocForm(text: string, pos: number): AutodocArg[] | null {
-  const top = formAtOrBefore(text, pos);
+export function autodocForm(syntax: Syntax, text: string, pos: number): AutodocArg[] | null {
+  const top = formAtOrBefore(syntax, text, pos);
   const start = top && top.from <= pos ? top.from : 0;
-  const lists = enclosingLists(text, pos, start);
+  const lists = enclosingLists(syntax, text, pos, start);
   if (lists.length === 0) return null;
   const outer = lists[Math.max(0, lists.length - 2)];
   const root: AutodocArg[] = [];
@@ -143,7 +149,7 @@ export function autodocForm(text: string, pos: number): AutodocArg[] | null {
     if (token && current) current.push(token);
     token = "";
   };
-  scan(text, outer, pos, (ch) => {
+  scan(syntax, text, outer, pos, (ch) => {
     if (ch === "(") {
       flush();
       const list: AutodocArg[] = [];
@@ -171,9 +177,9 @@ export function autodocForm(text: string, pos: number): AutodocArg[] | null {
   return Array.isArray(first) && typeof first[0] === "string" ? first : null;
 }
 
-export function isComplete(text: string): boolean {
+export function isComplete(syntax: Syntax, text: string): boolean {
   let sawForm = false;
-  const end = scan(text, 0, text.length, (ch, _i, s) => {
+  const end = scan(syntax, text, 0, text.length, (ch, _i, s) => {
     if (ch === "(") s.depth++;
     else if (ch === ")") s.depth--;
     else if (!/\s/.test(ch)) sawForm = true;
@@ -182,9 +188,9 @@ export function isComplete(text: string): boolean {
   return sawForm && end.depth <= 0 && !end.inString && !end.inBar && end.inBlock === 0;
 }
 
-export function listEnd(text: string, start: number): number | undefined {
+export function listEnd(syntax: Syntax, text: string, start: number): number | undefined {
   let end: number | undefined;
-  scan(text, start, text.length, (ch, i, s) => {
+  scan(syntax, text, start, text.length, (ch, i, s) => {
     if (end !== undefined) return;
     if (ch === "(") s.depth++;
     else if (ch === ")" && --s.depth === 0) end = i + 1;

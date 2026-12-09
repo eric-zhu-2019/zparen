@@ -43,7 +43,9 @@ files change.
 Open a folder with **Open Project…** (⌘O), or create one with **New Project**
 (⇧⌘N). A new project has an ASDF system, a test system and a build target,
 and its language is Common Lisp or Coalton. [Projects](projects.md) explains
-the choices.
+the choices. New Project also creates Chez Scheme and Racket projects, which
+need Chez Scheme or Racket installed. See
+[Your first Racket project](scheme.md#your-first-racket-project).
 
 ## The first keys to learn
 
@@ -73,5 +75,6 @@ keys, Emacs sequences, parinfer and checking as you type.
 
 - [Run and debug](run-and-debug.md): the REPL, the inspector and the debugger.
 - [Edit code](editing.md): keys, Vim text objects and structural editing.
+- [Chez Scheme and Racket](scheme.md): Scheme projects, and what works in them.
 - [Assistant and MCP](assistant.md): Claude or OpenAI in the app, and Claude
   Code in your image.

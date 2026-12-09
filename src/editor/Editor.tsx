@@ -7,6 +7,7 @@ import * as actions from "../actions";
 import { useSettings } from "../settings";
 import { liveDebugSpot, useStore } from "../store";
 import { activeEditor, notesToDiagnostics, viewPath } from "./commands";
+import { syntaxOf } from "./syntax";
 import { setBound, setBreakpoints } from "./breakpoints";
 import { setDebugSpot } from "./debugSpot";
 import {
@@ -26,6 +27,8 @@ import { unifiedMergeView } from "@codemirror/merge";
 import { structureExtension } from "./structure";
 import { editorMenu } from "./contextMenu";
 import { ContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
+import { languageFor } from "../language";
+import { lispPackage } from "./region";
 
 /**
  * The change that turns `from` into `to`: the span between their common start
@@ -103,18 +106,23 @@ export function Editor({ pane }: { pane: number }) {
     const tab = useStore.getState().tabs.find((t) => t.path === path);
     const st = EditorState.create({
       doc: tab?.text ?? "",
-      extensions: editorExtensions({
-        vim: useSettings.getState().vim,
-        structure: useSettings.getState().parinfer ? structureExtension() : fallbackStructure,
-        onChange: (text) => {
-          actions.updateTab(path, text);
-          actions.checkSoon(path);
-        },
-        onBreakpoints: (list, toggled) => actions.breakpointsChanged(path, list, toggled),
-        readOnly: actions.readOnlyFile(path),
-        wrap: useSettings.getState().wordWrap,
-        problems: useSettings.getState().problems,
-      }),
+      extensions: [
+        // A Racket file evaluates in its own module, which the server finds by the file's path.
+        languageFor(path).id === "racket" ? lispPackage.of(() => path) : [],
+        editorExtensions({
+          language: languageFor(path),
+          vim: useSettings.getState().vim,
+          structure: useSettings.getState().parinfer ? structureExtension() : fallbackStructure,
+          onChange: (text) => {
+            actions.updateTab(path, text);
+            actions.checkSoon(path);
+          },
+          onBreakpoints: (list, toggled) => actions.breakpointsChanged(path, list, toggled),
+          readOnly: actions.readOnlyFile(path),
+          wrap: useSettings.getState().wordWrap,
+          problems: useSettings.getState().problems,
+        }),
+      ],
     }).update({ effects: setBreakpoints.of(useStore.getState().breakpoints[path] ?? []) }).state;
     states.current.set(path, st);
     return st;
@@ -213,7 +221,7 @@ export function Editor({ pane }: { pane: number }) {
   useEffect(() => {
     const v = view.current;
     if (!v || !activeTab) return;
-    v.dispatch(setDiagnostics(v.state, notesToDiagnostics(notes ?? [], v.state.doc.toString())));
+    v.dispatch(setDiagnostics(v.state, notesToDiagnostics(syntaxOf(v.state), notes ?? [], v.state.doc.toString())));
   }, [notes, activeTab]);
 
   useEffect(() => {

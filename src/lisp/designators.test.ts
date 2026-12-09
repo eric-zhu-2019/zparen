@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { designatorToken } from "./designators";
+import { COMMON_LISP } from "./syntax";
 
 /** The token being typed at the `|` in `src`. */
 function at(src: string) {
   const pos = src.indexOf("|");
-  return designatorToken(src.replace("|", ""), pos);
+  return designatorToken(COMMON_LISP, src.replace("|", ""), pos);
 }
 
 describe("a name that could be a package or a system", () => {

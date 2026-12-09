@@ -6,7 +6,7 @@ import type { EditorView } from "@codemirror/view";
 import { create } from "zustand";
 import * as actions from "./actions";
 import { activeEditor, bufferPackage } from "./editor/commands";
-import { appendTranscript, get, set } from "./store";
+import { appendTranscript, get, hasFeature, set } from "./store";
 
 export type PluginInfo = { name: string; path: string; error: string | null };
 export type PluginCommand = { id: string; title: string; key: string | null; emacs: string | null; plugin: string };
@@ -53,6 +53,7 @@ function take(manifest: Manifest | null) {
 }
 
 export async function fetchManifest() {
+  if (!hasFeature("plugins")) return take(null);
   take(await call<Manifest>({ op: "pluginManifest" }));
 }
 

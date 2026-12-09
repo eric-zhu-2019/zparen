@@ -4,6 +4,11 @@ import { EditorView, closeHoverTooltips, hoverTooltip, showTooltip, type Tooltip
 import * as actions from "../actions";
 import { isSymbolChar, packageAt, symbolAt } from "../lisp/forms";
 import { formAt, parse } from "../lisp/tree";
+import { syntaxOf } from "./syntax";
+import { lispPackage } from "./region";
+
+/** The package to describe a name in: the file's in-package, else a Racket file's module. */
+const packageFor = (state: EditorState, text: string, pos: number) => packageAt(text, pos) ?? state.facet(lispPackage)?.(state) ?? "COMMON-LISP-USER";
 
 const cache = new Map<string, string | null>();
 
@@ -15,7 +20,8 @@ export function forgetDocs() {
 /** Swank's text minus its "Documentation for the symbol X:" header. */
 export function trimDoc(raw: string, maxLines = 18): string | null {
   const text = raw.replace(/^Documentation for the symbol [^\n]*\n+/, "").trim();
-  if (!text || /^(No such symbol|Not documented)/i.test(text)) return null;
+  // The Chez and Racket servers answer a name they do not know with "x is not defined."
+  if (!text || /^(No such symbol|Not documented)/i.test(text) || /^\S+ is not defined\.$/.test(text)) return null;
   const lines = text.split("\n");
   return lines.length > maxLines ? `${lines.slice(0, maxLines).join("\n")}\n…` : text;
 }
@@ -48,12 +54,13 @@ export const lispHover = hoverTooltip(
     // K's box already shows a doc, and a warning's box says what matters more.
     if (view.state.field(docTip, false) || hoversDiagnostic(view.state, pos, side)) return null;
     const text = view.state.doc.toString();
-    if (!isSymbolChar(text[pos] ?? "") && !isSymbolChar(text[pos - 1] ?? "")) return null;
-    const node = formAt(parse(text), pos);
+    const syntax = syntaxOf(view.state);
+    if (!isSymbolChar(text[pos] ?? "", syntax) && !isSymbolChar(text[pos - 1] ?? "", syntax)) return null;
+    const node = formAt(parse(syntax, text), pos);
     if (node && node.kind !== "atom") return null;
-    const sym = symbolAt(text, pos);
+    const sym = symbolAt(syntax, text, pos);
     if (!sym || sym.name.startsWith(":") || /^[-+]?\d/.test(sym.name)) return null;
-    const doc = await describe(sym.name, packageAt(text, pos) ?? "COMMON-LISP-USER");
+    const doc = await describe(sym.name, packageFor(view.state, text, pos));
     if (!doc) return null;
     return {
       pos: sym.from,
@@ -115,9 +122,10 @@ export const docTips = [
 export function showDocTip(view: EditorView): boolean {
   const text = view.state.doc.toString();
   const pos = view.state.selection.main.head;
-  const sym = symbolAt(text, pos) ?? symbolAt(text, pos + 1);
+  const syntax = syntaxOf(view.state);
+  const sym = symbolAt(syntax, text, pos) ?? symbolAt(syntax, text, pos + 1);
   if (!sym) return false;
-  void describe(sym.name, packageAt(text, pos) ?? "COMMON-LISP-USER").then((doc) =>
+  void describe(sym.name, packageFor(view.state, text, pos)).then((doc) =>
     view.dispatch({
       effects: [setDocTip.of({ from: sym.from, to: sym.to, text: doc ?? `No documentation for ${sym.name}` }), closeHoverTooltips],
     }),

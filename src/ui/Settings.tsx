@@ -7,7 +7,7 @@ import type { ProviderStatus } from "../protocol/ProviderStatus";
 import type { LispOptions } from "../protocol/LispOptions";
 import type { McpInfo } from "../protocol/McpInfo";
 import { type Settings as EditorSettings, updateSettings, useSettings } from "../settings";
-import { set, useStore } from "../store";
+import { hasFeature, set, useStore } from "../store";
 import { pickFile, revealInFinder } from "../platform";
 import { allThemes, readThemeFiles, type ThemeKind, useThemes } from "../themes";
 import { type PluginSetting, reloadPlugins, setPluginSetting, usePlugins } from "../plugins";
@@ -323,6 +323,9 @@ function General() {
       <Row label="Colors" hint="Asks the running Lisp what each form's head names, so your own macros look like when and with-open-file.">
         <Toggle label="Color macros and functions from the running Lisp" checked={s.semanticColors} onChange={(semanticColors) => put({ semanticColors })} />
       </Row>
+      <Row label="Symbols" hint="The file keeps lambda. A lambda at the cursor shows as typed.">
+        <Toggle label="Show lambda as λ" checked={s.showLambda} onChange={(showLambda) => put({ showLambda })} />
+      </Row>
       <Row label="Checking" hint="Compiles the file in the background as you type, without loading it, and marks warnings and errors.">
         <Toggle label="Check code as you type" checked={s.liveCheck} onChange={(liveCheck) => put({ liveCheck })} />
       </Row>
@@ -334,18 +337,27 @@ function General() {
   );
 }
 
+type Program = "sbcl" | "chez" | "racket";
+
+const PROGRAMS: { key: Program; label: string; install: string }[] = [
+  { key: "sbcl", label: "SBCL", install: "brew install sbcl" },
+  { key: "chez", label: "Chez Scheme", install: "brew install chezscheme" },
+  { key: "racket", label: "Racket", install: "brew install minimal-racket" },
+];
+
 function Lisp() {
   const [saved, setSaved] = useState<LispOptions | null>(null);
   const [draft, setDraft] = useState<LispOptions | null>(null);
-  const [found, setFound] = useState<string | null>(null);
+  const [found, setFound] = useState<Record<Program, string | null>>({ sbcl: null, chez: null, racket: null });
   const ready = useStore((s) => s.status.session.state !== "starting");
+  const image = useStore((s) => hasFeature("image", s));
 
   const load = async () => {
     const r = await actions.request({ type: "lispOptions" });
     if (r.type !== "lispOptions") return;
     setSaved(r.options);
     setDraft((d) => d ?? r.options);
-    setFound(r.sbcl);
+    setFound({ sbcl: r.sbcl, chez: r.chez, racket: r.racket });
   };
   useEffect(() => void load(), []);
   if (!draft || !saved) return <div className="setting-hint">Loading…</div>;
@@ -356,29 +368,33 @@ function Lisp() {
     await load();
   };
   const changed = JSON.stringify(saved) !== JSON.stringify(draft);
+  const programRow = ({ key, label, install }: (typeof PROGRAMS)[number]) => (
+    <Row key={key} label={label} hint={found[key] ? `Using ${found[key]}.` : `No ${key} found. Install it with ${install}, or choose the program.`}>
+      <div className="path-input">
+        <input
+          aria-label={`${label} program`}
+          placeholder={key === "sbcl" ? "Find it on PATH and in Homebrew" : `Find ${key} on PATH and in Homebrew`}
+          value={draft[key]}
+          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+          onBlur={() => changed && save(draft)}
+        />
+        <button
+          className="btn"
+          onClick={async () => {
+            const path = await pickFile(`Choose the ${key} program`);
+            if (path) await save({ ...draft, [key]: path });
+          }}
+        >
+          Choose…
+        </button>
+      </div>
+    </Row>
+  );
   const startedWith = useStore.getState().status.session;
 
   return (
     <>
-      <Row label="SBCL" hint={found ? `Using ${found}.` : "No sbcl found. Install it with brew install sbcl, or choose the program."}>
-        <div className="path-input">
-          <input
-            placeholder="Find it on PATH and in Homebrew"
-            value={draft.sbcl}
-            onChange={(e) => setDraft({ ...draft, sbcl: e.target.value })}
-            onBlur={() => changed && save(draft)}
-          />
-          <button
-            className="btn"
-            onClick={async () => {
-              const path = await pickFile("Choose the sbcl program");
-              if (path) await save({ ...draft, sbcl: path });
-            }}
-          >
-            Choose…
-          </button>
-        </div>
-      </Row>
+      {programRow(PROGRAMS[0])}
       <Row label="Heap" hint="SBCL's dynamic space. Leave it at 0 for SBCL's default.">
         <div className="path-input narrow">
           <input
@@ -398,7 +414,8 @@ function Lisp() {
       <Row label="Debugging" hint="Keeps locals and stepping for code you compile, at some cost in speed. Builds are not affected.">
         <Toggle label="Compile for debugging" checked={draft.debugCode} onChange={(debugCode) => save({ ...draft, debugCode })} />
       </Row>
-      <StartupImage />
+      {PROGRAMS.slice(1).map(programRow)}
+      {image && <StartupImage />}
       <div className="settings-apply">
         <span className="setting-hint">
           {startedWith.state === "ready" ? "Changes apply the next time Lisp starts." : "Lisp stopped."}

@@ -16,22 +16,41 @@ export type Node = {
   closed: boolean;
 };
 
-const DELIMITER = /[\s()";]/;
+import type { Syntax } from "./syntax";
+
+const DELIMITER_CL = /[\s()";]/;
+const SCHEME_DELIMITER = /[\s()[\]";]/;
 
 function node(kind: NodeKind, from: number, start: number, to: number): Node {
   return { kind, from, start, to, children: [], closed: true };
 }
 
-export function parse(text: string): Node[] {
+export function parse(syntax: Syntax, text: string): Node[] {
+  const DELIMITER = syntax.squareBrackets ? SCHEME_DELIMITER : DELIMITER_CL;
   const root: Node[] = [];
   const stack: Node[] = [];
   const out = () => (stack.length ? stack[stack.length - 1].children : root);
   let prefixFrom = -1;
+  // Where a #; datum comment starts, until the datum it comments out is read.
+  let datumFrom = -1;
+  const commented = new Map<Node, number>();
   let i = 0;
+  const uncomment = (n: Node, from: number) => {
+    n.kind = "blockComment";
+    n.from = n.start = from;
+    n.children = [];
+    n.closed = true;
+  };
   const take = (n: Node) => {
     if (prefixFrom >= 0 && n.kind !== "comment" && n.kind !== "blockComment") {
       n.from = prefixFrom;
       prefixFrom = -1;
+    }
+    if (datumFrom >= 0 && n.kind !== "comment" && n.kind !== "blockComment") {
+      const from = datumFrom;
+      datumFrom = -1;
+      if (n.kind === "list") commented.set(n, from);
+      else uncomment(n, from);
     }
     out().push(n);
   };
@@ -61,12 +80,23 @@ export function parse(text: string): Node[] {
       i = j;
       continue;
     }
+    if (syntax.datumComments && ch === "#" && text[i + 1] === ";") {
+      if (datumFrom < 0) datumFrom = prefixFrom >= 0 ? prefixFrom : i;
+      prefixFrom = -1;
+      i += 2;
+      continue;
+    }
+    if (syntax.syntaxQuotes && ch === "#" && (text[i + 1] === "`" || text[i + 1] === ",")) {
+      if (prefixFrom < 0) prefixFrom = i;
+      i += text[i + 1] === "," && text[i + 2] === "@" ? 3 : 2;
+      continue;
+    }
     if (ch === "'" || ch === "`" || ch === ",") {
       if (prefixFrom < 0) prefixFrom = i;
       i += ch === "," && text[i + 1] === "@" ? 2 : 1;
       continue;
     }
-    if (ch === "#" && (text[i + 1] === "'" || text[i + 1] === "+" || text[i + 1] === "-")) {
+    if (ch === "#" && (text[i + 1] === "'" || (syntax.featureExpressions && (text[i + 1] === "+" || text[i + 1] === "-")))) {
       if (prefixFrom < 0) prefixFrom = i;
       if (text[i + 1] === "'") {
         i += 2;
@@ -93,7 +123,7 @@ export function parse(text: string): Node[] {
       i = j;
       continue;
     }
-    if (ch === "(" || (ch === "#" && text[i + 1] === "(")) {
+    if (ch === "(" || (ch === "#" && text[i + 1] === "(") || (syntax.squareBrackets && ch === "[")) {
       const n = node("list", i, i, i);
       n.closed = false;
       take(n);
@@ -101,13 +131,16 @@ export function parse(text: string): Node[] {
       i += ch === "#" ? 2 : 1;
       continue;
     }
-    if (ch === ")") {
+    if (ch === ")" || (syntax.squareBrackets && ch === "]")) {
       const n = stack.pop();
       if (n) {
         n.to = i + 1;
         n.closed = true;
+        const from = commented.get(n);
+        if (from !== undefined) uncomment(n, from);
       }
       prefixFrom = -1;
+      datumFrom = -1;
       i++;
       continue;
     }
@@ -130,12 +163,16 @@ export function parse(text: string): Node[] {
     take(node("atom", i, i, Math.min(j, text.length)));
     i = j;
   }
-  for (const n of stack) n.to = text.length;
+  for (const n of stack) {
+    n.to = text.length;
+    const from = commented.get(n);
+    if (from !== undefined) uncomment(n, from);
+  }
   return root;
 }
 
 /** Parse `text` between `from` and `to`, with ranges in `text`'s coordinates. */
-export function parseRange(text: string, from: number, to: number): Node[] {
+export function parseRange(syntax: Syntax, text: string, from: number, to: number): Node[] {
   const shift = (nodes: Node[]): Node[] => {
     for (const n of nodes) {
       n.from += from;
@@ -145,7 +182,7 @@ export function parseRange(text: string, from: number, to: number): Node[] {
     }
     return nodes;
   };
-  return shift(parse(text.slice(from, to)));
+  return shift(parse(syntax, text.slice(from, to)));
 }
 
 /** Nodes that are code, leaving out comments. */
@@ -189,8 +226,8 @@ export function headName(text: string, list: Node): string | null {
 export type Definition = { kind: string; name: string; offset: number };
 
 /** Top-level definitions, such as (defun name ...) or (define-condition name ...). */
-export function definitions(text: string): Definition[] {
-  return forms(parse(text)).flatMap((n) => {
+export function definitions(syntax: Syntax, text: string): Definition[] {
+  return forms(parse(syntax, text)).flatMap((n) => {
     if (n.kind !== "list") return [];
     const [head, name] = forms(n.children);
     const kind = head?.kind === "atom" ? text.slice(head.start, head.to).toLowerCase() : "";
@@ -200,16 +237,16 @@ export function definitions(text: string): Definition[] {
   });
 }
 
-/** A symbol's name without its package, in upper case, as Lisp compares names read without bars. */
-const bare = (symbol: string) => symbol.replace(/^.*?::?(?=[^:])/, "").toUpperCase();
+/** A symbol's name as the language compares it. Common Lisp drops the package and reads it in upper case. */
+const bare = (syntax: Syntax, symbol: string) => (syntax.foldCase ? symbol.replace(/^.*?::?(?=[^:])/, "").toUpperCase() : symbol);
 
 /**
  * Where `text` defines `symbol` at top level, when it does. This finds code
  * that is written but not loaded yet, which Lisp itself knows nothing of.
  */
-export function definitionOf(text: string, symbol: string): number | null {
-  const want = bare(symbol);
-  return definitions(text).find((d) => bare(d.name) === want)?.offset ?? null;
+export function definitionOf(syntax: Syntax, text: string, symbol: string): number | null {
+  const want = bare(syntax, symbol);
+  return definitions(syntax, text).find((d) => bare(syntax, d.name) === want)?.offset ?? null;
 }
 
 /** Where a list's contents begin, after "(" or "#(". */
@@ -226,8 +263,8 @@ export function bodyEnd(list: Node): number {
  * The form that ends at or before `pos` in the innermost list holding `pos`,
  * the way Emacs's C-x C-e picks the expression before point.
  */
-export function formBefore(text: string, pos: number): Node | null {
-  const nodes = parse(text);
+export function formBefore(syntax: Syntax, text: string, pos: number): Node | null {
+  const nodes = parse(syntax, text);
   const path = pathAt(nodes, pos).filter((n) => n.kind === "list" && n.start < pos && (pos < n.to || !n.closed));
   const level = path.length ? path[path.length - 1].children : nodes;
   let best: Node | null = null;
@@ -240,7 +277,7 @@ export function formBefore(text: string, pos: number): Node | null {
  * on that line inside a top-level form. A top-level form itself is not one, so
  * a click on a `(defun` line picks the first call in its body there, if any.
  */
-export function breakpointForm(text: string, from: number, to: number): { from: number; to: number } | null {
+export function breakpointForm(syntax: Syntax, text: string, from: number, to: number): { from: number; to: number } | null {
   const visit = (nodes: Node[], depth: number): Node | null => {
     for (const n of forms(nodes)) {
       if (n.kind !== "list" || n.to < from || n.start > to) continue;
@@ -250,6 +287,6 @@ export function breakpointForm(text: string, from: number, to: number): { from: 
     }
     return null;
   };
-  const hit = visit(parse(text), 0);
+  const hit = visit(parse(syntax, text), 0);
   return hit && { from: hit.start, to: hit.to };
 }

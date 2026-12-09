@@ -12,6 +12,7 @@ import { type EditorView, type KeyBinding, ViewPlugin } from "@codemirror/view";
 import type { CodeMirrorV, InputStateInterface, MotionArgs, Pos, Vim, vimState } from "@replit/codemirror-vim";
 import { bodyEnd, bodyStart, formAt, forms, parse, pathAt, type Node } from "../lisp/tree";
 import { displayKey, platform } from "../os";
+import { syntaxOf } from "./syntax";
 
 /** A paredit command: the edit to make at the main cursor, or null when it does not apply. */
 export type StructuralCommand = (state: EditorState) => TransactionSpec | null;
@@ -30,7 +31,7 @@ function levelAt(nodes: Node[], pos: number): Level {
 
 function read(state: EditorState) {
   const text = state.doc.toString();
-  const nodes = parse(text);
+  const nodes = parse(syntaxOf(state), text);
   const pos = state.selection.main.head;
   return { text, nodes, pos, ...levelAt(nodes, pos) };
 }
@@ -72,7 +73,7 @@ function reindentAfter(state: EditorState, changes: ChangeSet): ChangeSet {
   });
   const length = state.doc.length;
   if (hi < 0) return ChangeSet.empty(length);
-  const nodes = parse(state.doc.toString());
+  const nodes = parse(syntaxOf(state), state.doc.toString());
   const top = nodes.find((n) => n.from <= hi && hi <= n.to);
   const end = Math.max(hi, top ? top.to : hi);
   const firstLine = state.doc.lineAt(lo).number + 1;
@@ -101,7 +102,7 @@ export const slurpForward: StructuralCommand = (state) => {
   if (!next || (next.kind === "list" && !next.closed)) return null;
   return edit(state, [
     { from: list.to - 1, to: list.to },
-    { from: next.to, insert: ")" },
+    { from: next.to, insert: state.sliceDoc(list.to - 1, list.to) },
   ]);
 };
 
@@ -124,8 +125,9 @@ export const barfForward: StructuralCommand = (state) => {
   if (!code.length) return null;
   const keep = code[code.length - 2];
   const at = keep ? keep.to : bodyStart(text, list);
+  const close = text[list.to - 1];
   return edit(state, [
-    { from: at, insert: isSpace(text[at]) ? ")" : ") " },
+    { from: at, insert: isSpace(text[at]) ? close : `${close} ` },
     { from: list.to - 1, to: list.to },
   ]);
 };
@@ -226,7 +228,7 @@ export const splitList: StructuralCommand = (state) => {
     from = pos;
   }
   const gap = text.slice(from, to) || " ";
-  return edit(state, { from, to, insert: ")" + gap + text.slice(list.start, start) }, from + 1);
+  return edit(state, { from, to, insert: text[list.to - 1] + gap + text.slice(list.start, start) }, from + 1);
 };
 
 export const joinLists: StructuralCommand = (state) => {
@@ -236,9 +238,11 @@ export const joinLists: StructuralCommand = (state) => {
   const right = code.find((n) => n.from >= pos);
   if (left?.kind !== "list" || right?.kind !== "list" || !left.closed || !right.closed) return null;
   const tight = left.to === right.from && forms(left.children).length > 0 && forms(right.children).length > 0;
+  // The joined list keeps the left one's brackets, so a Scheme [ ] list stays matched.
   return edit(state, [
     { from: left.to - 1, to: left.to },
     { from: right.from, to: bodyStart(text, right), insert: tight ? " " : "" },
+    { from: right.to - 1, to: right.to, insert: text[left.to - 1] },
   ]);
 };
 
@@ -277,7 +281,7 @@ const expansions = StateField.define<Expansion[]>({
 
 export const expandSelection: StructuralCommand = (state) => {
   const { from, to } = state.selection.main;
-  const around = formsAround(parse(state.doc.toString()), { from, to });
+  const around = formsAround(parse(syntaxOf(state), state.doc.toString()), { from, to });
   const target = last(around, (n) => n.from < from || to < n.to);
   if (!target) return null;
   const step: Expansion = { before: { from, to }, after: { from: target.from, to: target.to } };
@@ -353,7 +357,7 @@ export type FormObject = { inner: boolean; topLevel: boolean };
  */
 export function formObject(state: EditorState, range: Range, kind: FormObject): Range | null {
   const text = state.doc.toString();
-  const nodes = parse(text);
+  const nodes = parse(syntaxOf(state), text);
   const chars = { from: range.from, to: Math.max(range.to, range.from + 1) };
   const covers = (n: Node) => n.from <= chars.from && chars.to <= n.to;
   const around: Node[] = [];
@@ -391,7 +395,7 @@ export function elementObject(state: EditorState, range: Range, around: boolean)
   const chars = { from: range.from, to: Math.max(range.to, range.from + 1) };
   const covers = (n: Node) => n.from <= chars.from && chars.to <= n.to;
   const path: Node[] = [];
-  let level = parse(text);
+  let level = parse(syntaxOf(state), text);
   for (;;) {
     const hit = level.find(covers);
     if (!hit) break;
@@ -586,7 +590,7 @@ const posOf = (state: EditorState, offset: number): Pos => {
 export function atVimCursor(state: EditorState): EditorState {
   const pos = state.selection.main.head;
   const text = state.doc.toString();
-  const hit = formAt(parse(text), pos);
+  const hit = formAt(parse(syntaxOf(state), text), pos);
   if (hit?.kind !== "list" || pos >= bodyStart(text, hit)) return state;
   return state.update({ selection: EditorSelection.cursor(bodyStart(text, hit)) }).state;
 }

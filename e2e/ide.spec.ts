@@ -837,6 +837,57 @@ test("file tree creates and renames files, guards unsaved work and follows the d
   await shots(page, "07-files");
 });
 
+test("a Racket file reads [ ] and #; as Racket does, and Parinfer closes a [ with ]", async ({ page }) => {
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("zen-racket");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".tab.active")).toHaveText(/main\.lisp/);
+  const root = join(parent, "zen-racket");
+  writeFileSync(join(root, "scratch.rkt"), "#lang racket\n(define (f x)\n  (cond [(> x 0) #t]\n        #;(gone x)\n        [else #f]))\n");
+  const tree = page.getByTestId("file-tree");
+  await expect(tree.locator(".tree-row.lisp", { hasText: "scratch.rkt" }), "a Racket file gets the Lisp icon").toBeVisible();
+  await tree.getByText("scratch.rkt").click();
+  await expect(page.locator(".tab.active")).toHaveText(/scratch\.rkt/);
+  const editor = page.locator(".editor-host .cm-content");
+  await expect(editor.locator("[class*='cm-paren-']", { hasText: "[" }).first(), "[ colors as a paren").toBeVisible();
+  await expect(editor.locator(".tok-comment", { hasText: "#;(gone x)" }), "#; comments out the whole form").toBeVisible();
+
+  await page.locator(".cm-line", { hasText: "[else #f]))" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go(let ([y 1");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-line", { hasText: "(let ([y 1" }), "Parinfer closes the [ with ]").toHaveText("(let ([y 1]))");
+  await shots(page, "racket-syntax");
+
+  writeFileSync(join(root, "lambda.rkt"), '#lang racket\n(define add (lambda (x) (+ x 1)))\n(define s "lambda") ; lambda\n(define lambda-list 1)\n');
+  await tree.getByText("lambda.rkt").click();
+  await expect(page.locator(".tab.active")).toHaveText(/lambda\.rkt/);
+  const lambdas = editor.locator(".cm-lambda");
+  await expect(lambdas, "only the lambda symbol shows as λ, not the string, comment or lambda-list").toHaveCount(1);
+  const shown = (el: Element) => [getComputedStyle(el, "::before").content, getComputedStyle(el, "::before").color, el.getBoundingClientRect().width];
+  const [glyph, color, width] = await lambdas.first().evaluate(shown);
+  const charWidth = await editor.locator(".cm-line").nth(1).locator("text=add").evaluate((el) => el.getBoundingClientRect().width / 3);
+  expect(glyph).toBe('"λ"');
+  expect(Math.abs(width - charWidth), "λ takes one column in place of six").toBeLessThan(1.5);
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("ggj14|");
+  await expect(lambdas, "the lambda at the cursor shows as typed").toHaveCount(0);
+  await expect(editor.locator(".cm-line").nth(1)).toHaveText("(define add (lambda (x) (+ x 1)))");
+  expect(await editor.locator(".cm-line").nth(1).getByText("lambda", { exact: true }).last().evaluate((el) => getComputedStyle(el).color), "λ has the color lambda has").toBe(color);
+  await page.keyboard.type("j");
+  await expect(lambdas).toHaveCount(1);
+
+  await page.keyboard.press("ControlOrMeta+,");
+  const lambdaSwitch = page.getByTestId("settings").getByRole("switch", { name: "Show lambda as λ" });
+  await lambdaSwitch.uncheck();
+  await expect(lambdas, "the setting turns λ off at once").toHaveCount(0);
+  await lambdaSwitch.check();
+  await expect(lambdas).toHaveCount(1);
+});
+
 test("search, replace, outline, back and forward, and the problems panel", async ({ page }) => {
   const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
   await fresh(page);
@@ -3001,4 +3052,373 @@ test("settings saved when ZParen was ZenLisp carry over", async ({ page }) => {
   await page.reload();
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--editor-font-size"))).toBe("17px");
   expect(await page.evaluate(() => localStorage.getItem("zenlisp.settings"))).toBeNull();
+});
+
+const chezInstalled = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].some(
+  (d) => d && (existsSync(join(d, "chez")) || existsSync(join(d, "scheme"))),
+);
+
+test("a new Chez Scheme project runs Chez, debugs an error, and shows only what Chez supports", async ({ page }) => {
+  test.skip(!chezInstalled, "Chez Scheme is not installed");
+  // ZPAREN_SHOTS names a folder for the screenshots the plan asks for; normal runs write none.
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("chez-zen");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Chez Scheme" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Dependencies" }), "Chez has no dependency manager to choose").toHaveCount(0);
+  const opened = Date.now();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  console.log(`Chez project open to ready REPL: ${Date.now() - opened} ms`);
+  await expect(page.locator(".tab.active")).toHaveText(/main\.ss/);
+  await expect(page.locator(".editor-host")).toContainText("(import (rnrs) (chez-zen))");
+  await expect(page.locator(".titlebar .prompt-name"), "the prompt's name shows in place of the package pop-up").toHaveText("chez");
+  await expect(page.locator(".titlebar select")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { zenRepl: { state: { doc: { toString(): string } } } }).zenRepl.state.doc.toString()), {
+    message: "the REPL's prompt names Chez, not a package",
+  }).toMatch(/chez> $/);
+  await save("chez-new.png");
+
+  await page.locator(".editor-host .cm-line", { hasText: "(newline)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go");
+  await page.keyboard.type("(define (twice x) (* 2 x");
+  await page.keyboard.press("Escape");
+  await page.keyboard.type(",e");
+  await expect(page.locator(".editor-host .cm-inline-result").last(), "evaluating a definition shows its name").toHaveText("⇒ twice");
+  await page.locator(".editor-host .cm-line", { hasText: "(newline)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type(",e");
+  await expect(page.locator(".editor-host .cm-inline-result").first(), "a form with no value says so").toHaveText("⇒ ; No value");
+  await save("chez-inline.png");
+
+  await replEval(page, "(define (f x) (car x))");
+  await replEval(page, "(f 5)");
+  const dbg = page.getByTestId("debugger");
+  await expect(dbg.locator(".frame-row", { hasText: "(f 5)" }), "the call that failed is a frame").toBeVisible();
+  await expect(dbg.locator(".restarts .restart"), "Abort is the one way on").toHaveCount(1);
+  await save("chez-debug.png");
+  await dbg.locator(".restarts .restart", { hasText: "ABORT" }).click();
+  await expect(dbg).toHaveCount(0);
+  await replEval(page, "(+ 1 2)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^3$/ }), "the REPL answers again after Abort").toBeVisible();
+
+  await expect(page.locator(".sidebar-modes button")).toHaveText(["Files", "Search"]);
+  await expect(page.locator(".sidebar .section-header", { hasText: "Systems" })).toHaveCount(0);
+  await expect(page.locator(".panel-tab")).toHaveText([/^REPL/, /^Problems/, /^Output/]);
+  await expect(page.locator(".titlebar").getByTitle(/^Inspector/)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  const input = page.getByPlaceholder("Type a command…");
+  for (const label of ["Show Packages", "Rescan Systems", "Install Dependencies", "New REPL in Its Own Thread", "Toggle Inspector", "Show Traced Calls", "Start Profiling Every Thread", "Toggle Learn Lisp"]) {
+    await input.fill(label);
+    await expect(page.locator(".palette .item .label", { hasText: label }), `the palette has no ${label}`).toHaveCount(0);
+  }
+  await input.fill("");
+  await expect(page.locator(".palette .item .label", { hasText: "Restart Lisp" })).toBeVisible();
+  await save("chez-ui.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".repl-buffer"), "no request Chez cannot answer was sent").not.toContainText("unsupported");
+});
+
+const racketInstalled = [...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].some((d) => d && existsSync(join(d, "racket")));
+
+test("a new Racket project runs its module, calls a private function from the REPL, and debugs an error", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-zen");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Dependencies" }), "Racket has no dependency manager to choose").toHaveCount(0);
+  const opened = Date.now();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  console.log(`Racket project open to ready REPL: ${Date.now() - opened} ms`);
+  await expect(page.locator(".tab.active")).toHaveText(/main\.rkt/);
+  await expect(page.locator(".titlebar .prompt-name")).toHaveText("racket");
+
+  await page.locator(".editor-host .cm-line", { hasText: "#lang racket/base" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("cc#lang ");
+  const completions = page.locator(".cm-tooltip-autocomplete");
+  await expect(completions, "#lang offers the languages Racket can read").toContainText("racket/base");
+  await expect(completions).toContainText("info");
+  await page.keyboard.type("racket/b");
+  await expect(completions.locator("li[aria-selected]")).toContainText("racket/base");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".editor-host .cm-line").first()).toHaveText("#lang racket/base");
+
+  await page.locator(".editor-host .cm-line", { hasText: "(define (greet name)" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("Go");
+  await page.keyboard.type("(define (secret n) (* n 7");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator(".repl-buffer"), "loading the module runs its main submodule").toContainText("Hello, world!");
+  const replText = () => page.evaluate(() => (window as unknown as { zenRepl: { state: { doc: { toString(): string } } } }).zenRepl.state.doc.toString());
+  await expect.poll(replText, { message: "the prompt names the module the REPL is in" }).toMatch(/\nmain\.rkt> $/);
+  await expect(page.locator(".titlebar .prompt-name")).toHaveText("main.rkt");
+  await replEval(page, "(secret 6)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^42$/ }), "the REPL is in the module, so a private function answers").toBeVisible();
+  await save("racket-eval.png");
+
+  await replEval(page, "(car 5)");
+  const dbg = page.getByTestId("debugger");
+  await expect(dbg, "the debugger shows Racket's message").toContainText("car: contract violation");
+  await expect(dbg.locator(".restarts .restart"), "Abort is the one way on").toHaveCount(1);
+  await save("racket-error.png");
+  await dbg.locator(".restarts .restart", { hasText: "ABORT" }).click();
+  await expect(dbg).toHaveCount(0);
+  await replEval(page, "(+ 1 2)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^3$/ }), "the REPL answers again after Abort").toBeVisible();
+
+  await page.getByTestId("file-tree").getByText("tests").click();
+  await page.getByTestId("file-tree").getByText("main-test.rkt").click();
+  await expect(page.locator(".tab.active")).toHaveText(/main-test\.rkt/);
+  await page.locator(".editor-host .cm-line", { hasText: "(check-equal?" }).click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.locator(".editor-host .cm-inline-result"), "the module+ form runs its tests in the module").toHaveText("⇒ ; No value");
+  await expect(dbg, "module+ evaluated alone is not an error").toHaveCount(0);
+  await expect.poll(replText, { message: "loading the test module moves the REPL into it" }).toMatch(/tests\/main-test\.rkt> $/);
+  await replEval(page, '(require "../main.rkt") (greet "REPL")');
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^"Hello, REPL!"$/ }), "a relative path in the REPL is from the module's folder").toBeVisible();
+  await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
+});
+
+test("a Racket package lists the packages its info.rkt names and runs its test submodules", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-pkg");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const root = join(parent, "racket-pkg");
+  writeFileSync(join(root, "info.rkt"), `#lang info\n(define collection "racket-pkg")\n(define deps '("base"))\n(define build-deps '("rackunit-lib" "zparen-no-such-package"))\n`);
+  writeFileSync(
+    join(root, "main.rkt"),
+    `#lang racket/base\n(provide greet)\n(define (greet name) (string-append "Hello, " name "!"))\n(module+ test\n  (require rackunit)\n  (test-case "greets" (check-equal? (greet "Racket") "Hello, Racket!"))\n  (test-case "greets plainly" (check-equal? (greet "Racket") "Hello, Racket")))\n`,
+  );
+
+  await page.locator(".sidebar-modes").getByRole("button", { name: "Packages" }).click();
+  await page.getByTestId("packages").getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("dep-rackunit-lib"), "an installed package says where it comes from").toContainText("raco pkg");
+  await expect(page.getByTestId("dep-zparen-no-such-package"), "a package Racket lacks says so").toContainText("not installed");
+  await expect(page.getByTestId("packages").getByRole("button", { name: "Install" })).toBeEnabled();
+  await save("racket-deps.png");
+
+  await page.locator(".editor-host .cm-content").click();
+  await page.keyboard.press(KEY.test);
+  const tests = page.getByTestId("tests");
+  await expect(tests.locator(".summary"), "the new package's own test passes beside main.rkt's").toContainText("2 passed1 failed", { timeout: 60_000 });
+  await expect(tests.locator(".test-row.suite .name")).toHaveText(["main.rkt", "tests/main-test.rkt"]);
+  await save("racket-tests.png");
+  await page.locator(".panel-tab", { hasText: "REPL" }).click();
+  await expect(page.locator(".repl-buffer"), "no request Racket cannot answer was sent").not.toContainText("unsupported");
+});
+
+test("a Racket package adds and removes packages in info.rkt and shows what each needs as a tree", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-add");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const info = join(parent, "racket-add", "info.rkt");
+  const packages = page.getByTestId("packages");
+  await page.locator(".sidebar-modes").getByRole("button", { name: "Packages" }).click();
+  await expect(page.getByTestId("dep-rackunit-lib")).toBeVisible();
+  const racket = (args: string[]) => execFileSync("/bin/sh", ["-c", 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" racket "$@"', "racket", ...args]).toString().trim();
+  const version = racket(["-e", "(display (version))"]);
+  await expect(packages.getByTestId("runtime-version"), "the panel names the Racket running").toHaveText(`Racket ${version}`);
+  await expect(page.getByTestId("dep-base").locator(".pkg-version"), "an installed package shows its own version").toHaveText(version);
+  const catalogs = racket(["-l", "racket/base", "-l", "pkg/lib", "-e", "(for-each displayln (pkg-config-catalogs))"]).split("\n");
+  const other = catalogs.some((c) => /\/releases\/([^/]+)\/catalog\/?$/.exec(c)?.[1] !== undefined && !c.includes(`/releases/${version}/`));
+  await expect(packages.getByTestId("catalog-warning"), "the panel warns only when Racket's settings name another release's catalog").toHaveCount(other ? 1 : 0);
+  await save("racket-packages.png");
+
+  await page.getByTestId("dep-rackunit-lib").hover();
+  await page.getByTestId("dep-rackunit-lib").getByTitle("Remove rackunit-lib").click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByTestId("dep-rackunit-lib")).toHaveCount(0);
+  expect(readFileSync(info, "utf8"), "the rest of info.rkt stays as written").toContain(`(define build-deps '())\n(define pkg-desc`);
+
+  await packages.getByRole("button", { name: "Add" }).click();
+  const picker = page.getByRole("dialog", { name: "Add a package to info.rkt" });
+  await picker.getByLabel("List").selectOption("build-deps");
+  await picker.getByPlaceholder("Search the Racket package catalog…").fill("rackunit-li");
+  const results = picker.getByTestId("package-results");
+  await expect(results.locator(".item", { hasText: "rackunit-lib" }).or(results.getByText("cannot be reached"))).toBeVisible({ timeout: 60_000 });
+  test.skip(await results.getByText("cannot be reached").isVisible(), "the Racket package catalog cannot be reached");
+  await save("racket-add.png");
+  await results.locator(".item", { hasText: /^rackunit-lib/ }).first().dispatchEvent("mousedown");
+  await expect(page.getByTestId("dep-rackunit-lib"), "the package is back, and installed").toContainText("raco pkg", { timeout: 60_000 });
+  expect(readFileSync(info, "utf8")).toContain(`(define build-deps '("rackunit-lib"))`);
+
+  await packages.getByRole("button", { name: /Show the tree/ }).click();
+  const tree = page.getByTestId("dependency-tree");
+  await expect(tree.getByTestId("tree-rackunit-lib").locator(".pkg-name").first()).toHaveText("rackunit-lib");
+  await expect(tree.getByTestId("tree-rackunit-lib").getByTestId("tree-testing-util-lib"), "a package opens to what it needs").toBeVisible();
+  await expect(tree.getByTestId("tree-rackunit-lib").getByTestId("tree-base").getByText("shown above"), "base shows in full once").toBeVisible();
+  await save("racket-tree.png");
+});
+
+test("the Docs panel searches a Racket project's names and shows their pages in the Racket docs", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-docs");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const editor = page.locator(".editor-host");
+  const docs = page.getByTestId("docs");
+
+  await editor.locator(".cm-line", { hasText: "(string-append" }).getByText("string-append").click();
+  await page.keyboard.press("ControlOrMeta+Shift+D");
+  await expect(docs.getByTestId("docs-symbol")).toHaveText("string-append");
+  await expect(docs.locator(".docs-arglist")).toContainText("(string-append");
+  const manual = docs.getByTestId("scheme-manual");
+  await expect(manual.or(docs.getByText("The Racket docs cannot be reached")), "the page shows, or the panel says why not").toBeVisible({ timeout: 60_000 });
+  if (await manual.isVisible()) {
+    await expect(manual).toHaveAttribute("src", /^https:\/\/docs\.racket-lang\.org\/reference\/strings\.html#/);
+    await docs.getByRole("tab", { name: "Description" }).click();
+    await expect(docs.locator(".docs-text")).toContainText("string-append is a procedure.");
+  }
+
+  await editor.locator(".cm-content").click();
+  await page.keyboard.press(KEY.compileFile);
+  await expect(page.locator(".titlebar .prompt-name")).toHaveText("main.rkt", { timeout: 60_000 });
+  await docs.getByPlaceholder("Search names").fill("gree");
+  await docs.getByTestId("apropos").locator("li", { hasText: "greet" }).click();
+  await expect(docs.getByTestId("docs-symbol")).toHaveText("greet");
+  await expect(docs.locator(".docs-text"), "the project's own function has a description and no page").toContainText("greet is a procedure.");
+  await expect(manual).toHaveCount(0);
+});
+
+test("a Chez project imports a library from its src folder", async ({ page }) => {
+  test.skip(!chezInstalled, "Chez Scheme is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("chez-src");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Chez Scheme" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+  const root = join(parent, "chez-src");
+  writeFileSync(join(root, "src/shapes.sls"), "(library (shapes)\n  (export area)\n  (import (rnrs))\n\n  (define (area w h)\n    (* w h)))\n");
+  writeFileSync(join(root, "main.ss"), "(import (rnrs) (shapes))\n\n(display (area 6 7))\n(newline)\n");
+  await expect(page.locator(".editor-host"), "the clean buffer follows the file").toContainText("(area 6 7)");
+  await page.locator(".editor-host .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.locator(".repl-buffer"), "main.ss imports (shapes) from src/ and runs it").toContainText("42");
+  await replEval(page, "(area 2 3)");
+  await expect(page.locator(".repl-buffer .cm-line", { hasText: /^6$/ })).toBeVisible();
+  await save("chez-src.png");
+
+  writeFileSync(join(root, "broken.ss"), "(define (f) #\\bogus)\n");
+  await page.getByTestId("file-tree").getByText("broken.ss").click();
+  await expect(page.locator(".editor-host .cm-lintRange-error"), "Chez's read error marks the file as you type").toHaveCount(1);
+});
+
+for (const scheme of [
+  {
+    name: "Chez Scheme",
+    file: "main.ss",
+    installed: chezInstalled,
+    code: "(import (rnrs))\n\n(define-syntax swap!\n  (syntax-rules ()\n    [(_ a b) (let ([t a]) (set! a b) (set! b t))]))\n\n(define (f x y)\n  (when (> x 0)\n    (swap! x y))\n  (list x y))\n",
+    when: "(if (> x 0) (begin (swap! x y)))",
+    swap: "(let ([t x]) (set! x y) (set! y t))",
+  },
+  {
+    name: "Racket",
+    file: "main.rkt",
+    installed: racketInstalled,
+    code: "#lang racket/base\n\n(define-syntax-rule (swap! a b)\n  (let ([t a]) (set! a b) (set! b t)))\n\n(define (f x y)\n  (when (> x 0)\n    (swap! x y))\n  (list x y))\n",
+    when: "(if (> x 0) (let-values () (swap! x y)) (void))",
+    swap: "(let ((t x)) (set! x y) (set! y t))",
+  },
+]) {
+  test(`a ${scheme.name} file steps into a macro and a macro inside its expansion`, async ({ page }) => {
+    test.skip(!scheme.installed, `${scheme.name} is not installed`);
+    const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+    await fresh(page);
+    await page.getByRole("button", { name: "New Project" }).click();
+    await page.getByPlaceholder("my-app").fill("step-zen");
+    await page.getByPlaceholder("/Users/you/projects").fill(parent);
+    await page.getByRole("radio", { name: scheme.name }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    await expect(page.locator(".dot.ready")).toBeVisible({ timeout: 60_000 });
+    writeFileSync(join(parent, "step-zen", scheme.file), scheme.code);
+    const editor = page.locator(".editor-host");
+    await expect(editor, "the clean buffer follows the file").toContainText("(swap! x y))");
+    await editor.locator(".cm-content").click();
+    await page.keyboard.press("ControlOrMeta+b");
+
+    await page.keyboard.press("Escape");
+    await editor.locator(".cm-line", { hasText: "(when (> x 0)" }).getByText("> x 0").click();
+    await page.keyboard.press("ControlOrMeta+Shift+M");
+    const step = editor.locator(".cm-macrostep");
+    const body = step.locator(".cm-macrostep-body");
+    await expect(body, "the step goes out from (> x 0) to the when around it").toHaveText(scheme.when);
+    await step.locator(".cm-macro", { hasText: "swap!" }).click();
+    await expect(body, "swap! expands in place").toContainText(scheme.swap);
+    await shots(page, `macrostep-${scheme.file}`);
+    await step.getByRole("button", { name: "Step back" }).click();
+    await expect(body).toHaveText(scheme.when);
+  });
+}
+
+test("a wrong Racket path in Settings shows what to install and where to set it", async ({ page }) => {
+  test.skip(!racketInstalled, "Racket is not installed");
+  const save = async (name: string) => process.env.ZPAREN_SHOTS && (await page.screenshot({ path: join(process.env.ZPAREN_SHOTS, name) }));
+  const parent = mkdtempSync(join(tmpdir(), "zparen-e2e-"));
+  await fresh(page);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByTestId("settings");
+  await settings.getByRole("button", { name: "Lisp", exact: true }).click();
+  await expect(settings, "the paths found on start show as hints").toContainText(/Using \/\S+racket\./);
+  const path = settings.getByRole("textbox", { name: "Racket program" });
+  await path.fill("/nonexistent/racket");
+  await path.blur();
+  await expect(settings).toContainText("No racket found. Install it with brew install minimal-racket, or choose the program.");
+  await save("racket-settings.png");
+  await settings.getByRole("button", { name: "Done" }).click();
+
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByPlaceholder("my-app").fill("racket-missing");
+  await page.getByPlaceholder("/Users/you/projects").fill(parent);
+  await page.getByRole("radio", { name: "Racket" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  const banner = page.getByTestId("session-banner");
+  await expect(banner).toContainText("Racket did not start.");
+  await expect(banner).toContainText("Racket was not found at /nonexistent/racket. Install it with brew install minimal-racket, or set its path in Settings ▸ Lisp.");
+  await expect(page.locator(".status-pill")).toHaveText("Racket failed to start");
+  await save("racket-missing.png");
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Lisp", exact: true }).click();
+  await path.fill("");
+  await path.blur();
+  await expect(settings).toContainText(/Using \/\S+racket\./);
+  await settings.getByRole("button", { name: "Done" }).click();
+  await page.locator(".status-pill").click();
+  await expect(page.locator(".status-pill"), "an empty path finds Racket again").toHaveText("Racket running");
 });

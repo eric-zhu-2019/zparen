@@ -72,6 +72,9 @@ selected. Ctrl+L opens the assistant, so Ctrl+K clears the REPL.
 
 ## Structure
 
+In Chez Scheme and Racket files, `[` and `]` are parentheses and `#;` comments
+out the next form. [Chez Scheme and Racket](scheme.md#edit) has the rest.
+
 Parinfer keeps parentheses balanced as you type, and typing `(` or `"` over
 a selection wraps it. The structural commands move code by whole forms:
 slurp, barf, raise, splice, kill, transpose, split, and join.
@@ -89,6 +92,13 @@ guide shows only in the spaces, so text is never crossed. The guide of the
 innermost form around the cursor takes its parenthesis color. To hide them,
 turn off Settings ▸ Parentheses ▸ "Show indent guides under open
 parentheses".
+
+The editor and the REPL show the symbol `lambda` as `λ`. The file keeps
+`lambda`, so it saves, copies and compiles as typed. A `lambda` that the cursor
+touches shows as typed, so you can edit it. Strings, comments and longer names
+such as `lambda-list` do not change. Text after a `λ` on the same line moves
+five columns to the left, so code aligned under it on the next lines can look
+out of line. To turn it off, use Settings ▸ Symbols ▸ "Show lambda as λ".
 
 In Vim, these text objects work after an operator such as `d`, `c` or `y`,
 and in Visual mode:

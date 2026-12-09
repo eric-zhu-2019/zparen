@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { bindings, displayKey, EmacsChords, emacsKeyMatches, emacsNotation, keyOf, matches, noteOf } from "./keys";
 import { platform } from "./os";
+import { useStore } from "./store";
 
 const realMac = platform.mac;
 afterAll(() => {
@@ -175,5 +176,20 @@ describe("key registry against CodeMirror's built-in keymaps", () => {
       }
       expect(builtIn.has(b.key), `${b.id} uses ${b.key}, which the editor also binds`).toBe(false);
     }
+  });
+});
+
+describe("keys of a feature the project's language lacks", () => {
+  const inspector = bindings.find((b) => b.id === "inspector")!;
+  const setLanguage = (language: "chez" | "common-lisp") =>
+    useStore.setState((s) => ({ status: { ...s.status, project: { root: "/p", name: "p", language, managers: [] } } }));
+  afterAll(() => useStore.setState((s) => ({ status: { ...s.status, project: null } })));
+
+  it("let the key through to the editor in a Chez project, and take it in Common Lisp", () => {
+    if (inspector.scope !== "window") throw new Error("the inspector key is a window key");
+    setLanguage("chez");
+    expect(inspector.when?.()).toBe(false);
+    setLanguage("common-lisp");
+    expect(inspector.when?.()).toBe(true);
   });
 });

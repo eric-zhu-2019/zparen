@@ -11,17 +11,19 @@ import {
   setParinferMode,
   toggleParinfer,
 } from "./parinfer";
+import { editorSyntax } from "./syntax";
+import { COMMON_LISP, SCHEME, type Syntax } from "../lisp/syntax";
 
 beforeAll(() => {
   initParinferSync({ module: readFileSync(new URL("./parinfer/pkg/parinfer_wasm_bg.wasm", import.meta.url)) });
 });
 
-function editor(fixture: string, opts?: ParinferOptions): EditorState {
+function editor(fixture: string, opts?: ParinferOptions, syntax: Syntax = COMMON_LISP): EditorState {
   const cursor = fixture.indexOf("^");
   return EditorState.create({
     doc: fixture.replace("^", ""),
     selection: { anchor: Math.max(cursor, 0) },
-    extensions: [history(), parinfer(opts)],
+    extensions: [history(), parinfer(opts), editorSyntax.of(syntax)],
   });
 }
 
@@ -138,5 +140,16 @@ describe("parinfer controls", () => {
       userEvent: "input.type",
     });
     expect(state.doc.toString()).toBe("(foo\n xbar)");
+  });
+});
+
+describe("parinfer in Scheme", () => {
+  it("closes a [ with ] while typing", () => {
+    expect(show(type(editor("^", undefined, SCHEME), "(let ([x 1"))).toBe("(let ([x 1^]))");
+  });
+
+  it("reads the parens after #; as code, not as a line comment", () => {
+    expect(show(type(editor("^", undefined, SCHEME), "(f #;(g"))).toBe("(f #;(g^))");
+    expect(show(type(editor("^"), "(f #;(g"))).toBe("(f #);(g^)");
   });
 });

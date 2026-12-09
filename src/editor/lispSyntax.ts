@@ -6,6 +6,7 @@
 import { defineLanguageFacet, languageDataProp } from "@codemirror/language";
 import { NodeProp, NodeSet, NodeType, Tree, type TreeFragment } from "@lezer/common";
 import { highlightTree, styleTags, Tag, tagHighlighter, tags as t } from "@lezer/highlight";
+import type { Syntax, SyntaxName } from "../lisp/syntax";
 import { forms, type Node, parse } from "../lisp/tree";
 
 /**
@@ -97,17 +98,51 @@ const META = /^(?:#:.*|#\d*[a-z]|#\.|#\d+[=#])$/i;
 
 type Kind = "Number" | "Keyword" | "Meta" | "Symbol";
 
-function atomKind(name: string): Kind {
+/** How each syntax colors atoms and list heads. */
+type Lexicon = {
+  constant: (name: string) => boolean;
+  meta: RegExp;
+  /** A head's name as the rules below compare it. */
+  bare: (name: string) => string;
+  special: (name: string, list: Parent) => boolean;
+};
+
+const SCHEME_SPECIAL =
+  /^(lambda|case-lambda|let|let\*|letrec|letrec\*|let-values|let\*-values|let-syntax|letrec-syntax|named-lambda|if|cond|case|and|or|when|unless|do|begin|set!|quote|quasiquote|unquote|unquote-splicing|syntax|quasisyntax|syntax-rules|syntax-case|identifier-syntax|with-syntax|guard|parameterize|fluid-let|delay|delay-force|make-promise|assert|import|export|library|define-library|module|module\+|module\*|require|provide|match|match\*|match-define|match-lambda|struct|for|for\*|for\/[a-z*-]+|with-handlers|unwind-protect|dynamic-wind)$/;
+
+const SCHEME_LEXICON: Lexicon = {
+  constant: (name) => /^#(t|f|true|false)$/i.test(name) || name.startsWith("#:"),
+  meta: /^(?:#!.*|#lang|#u8|#vu8|#fx|#fl|#rx|#px|#hash[a-z]*|#\d+[=#])$/,
+  bare: (name) => name,
+  special: (name) => SCHEME_SPECIAL.test(name) || /^define|^with-|^call-with-/.test(name),
+};
+
+const LEXICONS: Record<SyntaxName, Lexicon> = {
+  "common-lisp": {
+    constant: (name) => name.startsWith(":") || /^(nil|t)$/i.test(name),
+    meta: META,
+    bare: (name) => name.replace(/^[^:|]*::?(?=[^:])/, "").toLowerCase(),
+    special: (name, list) => {
+      if (COALTON_FORMS.test(name)) return true;
+      // A .coal file's (package …) form and its clauses, at the top level only.
+      if (name === "package" && list.depth === 0) return true;
+      if (COALTON_PACKAGE_CLAUSES.test(name) && list.parentHead === "package" && list.parentDepth === 0) return true;
+      return SPECIAL_FORM.test(name) || ASSUME_BODY.test(name);
+    },
+  },
+  scheme: SCHEME_LEXICON,
+  racket: SCHEME_LEXICON,
+};
+
+function atomKind(lexicon: Lexicon, name: string): Kind {
   if (NUMBER.test(name)) return "Number";
-  if (name.startsWith(":") || /^(nil|t)$/i.test(name)) return "Keyword";
-  if (META.test(name)) return "Meta";
+  if (lexicon.constant(name)) return "Keyword";
+  if (lexicon.meta.test(name)) return "Meta";
   return "Symbol";
 }
 
-/** A symbol's name in lower case without its package, as the head rules compare it. */
-const bare = (name: string) => name.replace(/^[^:|]*::?(?=[^:])/, "").toLowerCase();
-
 type Context = {
+  lexicon: Lexicon;
   text: string;
   code: boolean;
   /** Atoms that print as #<…>, which Lisp cannot read back. */
@@ -125,7 +160,7 @@ function emit(cx: Context, name: Name, from: number, to: number, start: number) 
 function emitNodes(cx: Context, nodes: Node[], parent: Parent | null, strays: number[]) {
   const code = forms(nodes);
   const head = parent && code[0]?.kind === "atom" ? code[0] : null;
-  const headName = head ? bare(cx.text.slice(head.start, head.to)) : null;
+  const headName = head ? cx.lexicon.bare(cx.text.slice(head.start, head.to)) : null;
   const named = cx.code && headName !== null && DEFINER.test(headName) ? code[1] : undefined;
   // In a name list such as (setf foo), the first symbol is the name, and setf's second.
   const nameAtoms = parent?.names
@@ -153,10 +188,10 @@ function emitNodes(cx: Context, nodes: Node[], parent: Parent | null, strays: nu
           emit(cx, "Meta", n.start, n.to, start);
           break;
         }
-        let kind: Name = atomKind(cx.text.slice(n.start, n.to));
+        let kind: Name = atomKind(cx.lexicon, cx.text.slice(n.start, n.to));
         if (cx.code && kind === "Symbol") {
           if (n === named || nameAtoms.includes(n)) kind = "Definition";
-          else if (n === head && parent && special(headName!, parent)) kind = "Special";
+          else if (n === head && parent && cx.lexicon.special(headName!, parent)) kind = "Special";
         }
         emit(cx, kind, n.start, n.to, start);
         break;
@@ -173,15 +208,6 @@ function emitNodes(cx: Context, nodes: Node[], parent: Parent | null, strays: nu
     }
   }
   while (s < strays.length) (emit(cx, CLOSE[0] as Name, strays[s], strays[s] + 1, cx.out.length), s++);
-}
-
-/** Whether `name`, the head of `list`, reads as special. */
-function special(name: string, list: Parent): boolean {
-  if (COALTON_FORMS.test(name)) return true;
-  // A .coal file's (package …) form and its clauses, at the top level only.
-  if (name === "package" && list.depth === 0) return true;
-  if (COALTON_PACKAGE_CLAUSES.test(name) && list.parentHead === "package" && list.parentDepth === 0) return true;
-  return SPECIAL_FORM.test(name) || ASSUME_BODY.test(name);
 }
 
 /** The spans of #<…> in printed text, outside strings and |symbols|. */
@@ -205,14 +231,14 @@ function unreadables(text: string): [number, number][] {
 }
 
 /** Root-level close parens with no open one, which tree.ts drops. */
-function strayCloses(text: string, nodes: Node[]): number[] {
+function strayCloses(syntax: Syntax, text: string, nodes: Node[]): number[] {
   const out: number[] = [];
   const covered = nodes.map((n) => [Math.min(n.from, n.start), n.to]).sort((a, b) => a[0] - b[0]);
   let pos = 0;
   const scan = (to: number) => {
     for (let i = pos; i < to; i++) {
       // A #+(…) or #-(…) feature expression tree.ts dropped with its form.
-      if (text[i] === "#" && (text[i + 1] === "+" || text[i + 1] === "-") && text[i + 2] === "(") {
+      if (syntax.featureExpressions && text[i] === "#" && (text[i + 1] === "+" || text[i + 1] === "-") && text[i + 2] === "(") {
         let depth = 0;
         let j = i + 2;
         do {
@@ -221,7 +247,7 @@ function strayCloses(text: string, nodes: Node[]): number[] {
           j++;
         } while (j < to && depth > 0);
         i = j - 1;
-      } else if (text[i] === ")") out.push(i);
+      } else if (text[i] === ")" || (syntax.squareBrackets && text[i] === "]")) out.push(i);
     }
   };
   for (const [from, to] of covered) {
@@ -242,14 +268,14 @@ function shift(nodes: Node[], by: number) {
 }
 
 /** Adds the region's tokens, without its wrapper node, to `out`. */
-function regionContent(text: string, region: Region, out: number[]) {
+function regionContent(syntax: Syntax, text: string, region: Region, out: number[]) {
   const code = region.mode === "code";
   let slice = text.slice(region.from, region.to);
   const spans = code ? [] : unreadables(slice);
   // Printed objects are read as blanks, then put back as one token each, inside the list they sit in.
   for (const [a, b] of spans) slice = slice.slice(0, a) + " ".repeat(b - a) + slice.slice(b);
-  const nodes = parse(slice);
-  const strays = strayCloses(slice, nodes);
+  const nodes = parse(syntax, slice);
+  const strays = strayCloses(syntax, slice, nodes);
   const opaque = new Set<Node>();
   for (const [a, b] of spans) {
     const node: Node = { kind: "atom", from: a, start: a, to: b, children: [], closed: true };
@@ -264,7 +290,7 @@ function regionContent(text: string, region: Region, out: number[]) {
     level.splice(at < 0 ? level.length : at, 0, node);
   }
   shift(nodes, region.from);
-  emitNodes({ text, code, opaque, out }, nodes, null, strays.map((s) => s + region.from));
+  emitNodes({ lexicon: LEXICONS[syntax.name], text, code, opaque, out }, nodes, null, strays.map((s) => s + region.from));
 }
 
 /** Where a chunk may start: before a root node at a line's start, with no other node's prefix running past it. */
@@ -281,10 +307,10 @@ function cuts(text: string, nodes: Node[]): number[] {
 const CHUNK_SIZE = 2048;
 
 /** Chunks of the text from `from` to `to`, read now, which must start and end at clean cuts. */
-function readChunks(text: string, from: number, to: number): { from: number; to: number; tree: Tree }[] {
+function readChunks(syntax: Syntax, text: string, from: number, to: number): { from: number; to: number; tree: Tree }[] {
   const slice = text.slice(from, to);
-  const nodes = parse(slice);
-  const strays = strayCloses(slice, nodes).map((x) => x + from);
+  const nodes = parse(syntax, slice);
+  const strays = strayCloses(syntax, slice, nodes).map((x) => x + from);
   shift(nodes, from);
   const bounds = [from];
   for (const c of cuts(text, nodes)) if (c - bounds[bounds.length - 1] >= CHUNK_SIZE && to - c >= CHUNK_SIZE / 2) bounds.push(c);
@@ -294,7 +320,7 @@ function readChunks(text: string, from: number, to: number): { from: number; to:
     const [a, b] = [bounds[i], bounds[i + 1]];
     const out: number[] = [];
     emitNodes(
-      { text, code: true, opaque: new Set(), out },
+      { lexicon: LEXICONS[syntax.name], text, code: true, opaque: new Set(), out },
       nodes.filter((n) => n.start >= a && n.start < b),
       null,
       strays.filter((x) => x >= a && x < b),
@@ -310,10 +336,10 @@ function readChunks(text: string, from: number, to: number): { from: number; to:
  * top level again: after a newline, with every form, string and comment
  * closed, and no quote or #+ waiting for a form.
  */
-function endsClean(text: string, from: number, to: number): boolean {
+function endsClean(syntax: Syntax, text: string, from: number, to: number): boolean {
   if (to < text.length && text[to - 1] !== "\n") return false;
   const slice = text.slice(from, to);
-  const nodes = parse(slice);
+  const nodes = parse(syntax, slice);
   let end = 0;
   for (const n of nodes) {
     if (n.to >= slice.length && to < text.length) return false;
@@ -327,7 +353,7 @@ function endsClean(text: string, from: number, to: number): boolean {
  * from a change to the next chunk that still starts at the top level is read
  * again. Typing in a long file reads a few thousand characters, not the file.
  */
-export function buildDocument(text: string, fragments: readonly TreeFragment[] = []): Tree {
+export function buildDocument(syntax: Syntax, text: string, fragments: readonly TreeFragment[] = []): Tree {
   const kept: { from: number; to: number; tree: Tree }[] = [];
   for (const f of fragments) {
     const old = f.tree;
@@ -345,26 +371,26 @@ export function buildDocument(text: string, fragments: readonly TreeFragment[] =
     if (k.from < pos) continue;
     // Keeping a chunk after a change needs the text before it to end at the top level.
     // When it does not, as after typing an open paren or quote, the rest reads differently.
-    if (k.from > pos && !endsClean(text, pos, k.from)) break;
-    if (k.from > pos) chunks.push(...readChunks(text, pos, k.from));
+    if (k.from > pos && !endsClean(syntax, text, pos, k.from)) break;
+    if (k.from > pos) chunks.push(...readChunks(syntax, text, pos, k.from));
     chunks.push(k);
     pos = k.to;
   }
-  if (pos < text.length || chunks.length === 0) chunks.push(...readChunks(text, pos, text.length));
+  if (pos < text.length || chunks.length === 0) chunks.push(...readChunks(syntax, text, pos, text.length));
   const out: number[] = [];
   chunks.forEach((c, i) => out.push(i, c.from, c.to, -1));
   return Tree.build({ buffer: out, nodeSet, topID: id("Document"), length: text.length, reused: chunks.map((c) => c.tree) });
 }
 
 /** A tree of one region, positioned from 0, to reuse while the region's text stays. */
-export function regionTree(text: string, mode: "code" | "data"): Tree {
+export function regionTree(syntax: Syntax, text: string, mode: "code" | "data"): Tree {
   const out: number[] = [];
-  regionContent(text, { from: 0, to: text.length, mode }, out);
+  regionContent(syntax, text, { from: 0, to: text.length, mode }, out);
   return Tree.build({ buffer: out, nodeSet, topID: id(mode === "code" ? "Code" : "Data"), length: text.length });
 }
 
 /** The syntax tree of `text` read by `regions`, which must be in order and not overlap. */
-export function buildTree(text: string, regions: Region[] = [{ from: 0, to: text.length, mode: "code" }]): Tree {
+export function buildTree(syntax: Syntax, text: string, regions: Region[] = [{ from: 0, to: text.length, mode: "code" }]): Tree {
   const out: number[] = [];
   const reused: Tree[] = [];
   let pos = 0;
@@ -379,7 +405,7 @@ export function buildTree(text: string, regions: Region[] = [{ from: 0, to: text
       reused.push(r.tree);
     } else {
       const start = out.length;
-      regionContent(text, r, out);
+      regionContent(syntax, text, r, out);
       out.push(id(r.mode === "code" ? "Code" : "Data"), r.from, r.to, out.length + 4 - start);
     }
   }
@@ -400,7 +426,7 @@ export function looksLikeLisp(text: string): boolean {
  * its form ends; the lines after it, up to the next prompt, are what Lisp
  * printed. Without a prompt the whole block is code.
  */
-export function sessionRegions(text: string): Region[] {
+export function sessionRegions(syntax: Syntax, text: string): Region[] {
   const prompts: { from: number; to: number }[] = [];
   for (let at = 0; at <= text.length; ) {
     const end = text.indexOf("\n", at);
@@ -417,7 +443,7 @@ export function sessionRegions(text: string): Region[] {
     const next = i + 1 < prompts.length ? prompts[i + 1].from : text.length;
     regions.push({ from: p.from, to: p.to, mode: "prompt" });
     const input = text.slice(p.to, next);
-    const form = forms(parse(input))[0];
+    const form = forms(parse(syntax, input))[0];
     const complete = form && (form.kind === "list" ? form.closed : form.kind !== "string" || (form.to - form.start > 1 && input[form.to - 1] === '"'));
     let inputEnd = next;
     if (complete) {
@@ -436,8 +462,8 @@ export function sessionRegions(text: string): Region[] {
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Lisp code as HTML in the editor's colors, for code that is shown, not edited. */
-export function highlightLispHtml(code: string): string {
-  const tree = buildTree(code, sessionRegions(code));
+export function highlightLispHtml(syntax: Syntax, code: string): string {
+  const tree = buildTree(syntax, code, sessionRegions(syntax, code));
   let html = "";
   let pos = 0;
   highlightTree(tree, lispHighlighter, (from, to, classes) => {

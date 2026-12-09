@@ -27,6 +27,7 @@ import { bufferPackage, compileFile, lispCompletions, updateArglist, viewPath } 
 import { docTips, lispHover } from "./hover";
 import { lispIndentation } from "./indent";
 import { dimParenTrails } from "./parenTrail";
+import { showLambda } from "./lambda";
 import { lispIndentGuides } from "./indentGuides";
 import { semanticHeads } from "./semantic";
 import { inlineResults } from "./inline";
@@ -36,6 +37,8 @@ import { debugSpot } from "./debugSpot";
 import { type Breakpoint, breakpointGutter, breakpointList, breakpoints, isToggle } from "./breakpoints";
 import { gitGutter } from "./gitGutter";
 import { renameBoxField } from "./rename";
+import { editorSyntax, syntaxOf } from "./syntax";
+import type { Language } from "../language";
 
 export const vimCompartment = new Compartment();
 export const wrapCompartment = new Compartment();
@@ -121,6 +124,7 @@ const readOnly = [
 ];
 
 export function editorExtensions(opts: {
+  language: Language;
   vim: boolean;
   structure: Extension;
   onChange: (text: string) => void;
@@ -131,6 +135,7 @@ export function editorExtensions(opts: {
 }): Extension[] {
   configureVim();
   return [
+    editorSyntax.of(opts.language.syntax),
     completionKeys,
     // Vim must come first among keymaps: CodeMirror runs all keymaps from one handler, so any keymap
     // ahead of Vim takes Escape in insert mode.
@@ -171,6 +176,7 @@ export function editorExtensions(opts: {
     lisp(),
     semanticHeads,
     dimParenTrails,
+    showLambda,
     lispIndentGuides,
     lispIndentation(() => useStore.getState().indentSpecs),
     structureCompartment.of(opts.structure),
@@ -215,7 +221,7 @@ export const followDocs = EditorView.updateListener.of((u) => {
   clearTimeout(followTimer);
   followTimer = setTimeout(() => {
     const text = u.view.state.doc.toString();
-    const sym = symbolAt(text, u.view.state.selection.main.head);
+    const sym = symbolAt(syntaxOf(u.view.state), text, u.view.state.selection.main.head);
     if (sym && !sym.name.startsWith(":") && !/^[-+]?\d/.test(sym.name)) actions.showDocs(sym.name, bufferPackage(u.view), { open: false });
   }, 350);
 });

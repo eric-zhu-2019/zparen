@@ -18,6 +18,10 @@ pub enum DepManager {
     Vendor { dirs: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Quicklisp { setup: String },
+    /// Racket's package manager, for the packages a Racket project's info.rkt lists.
+    Raco,
+    /// Akku, for the packages a Chez project's Akku.manifest lists.
+    Akku,
 }
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
@@ -26,7 +30,46 @@ pub enum DepManager {
 pub struct Project {
     pub root: String,
     pub name: String,
+    pub language: ProjectLanguage,
     pub managers: Vec<DepManager>,
+}
+
+/// The language a project's code is written in, which decides the Lisp it runs on.
+#[derive(Debug, Clone, Copy, Serialize, TS, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ProjectLanguage {
+    CommonLisp,
+    Chez,
+    Racket,
+}
+
+impl ProjectLanguage {
+    /// Common Lisp when the root has a system definition, Lisp source, or a CL dependency file.
+    /// Otherwise the language of the source files in the root or in `src/`, and
+    /// Common Lisp when there are none, as for an empty folder.
+    fn detect(root: &Path) -> ProjectLanguage {
+        if root.join("qlfile").is_file() || root.join("ocicl.csv").is_file() {
+            return ProjectLanguage::CommonLisp;
+        }
+        let names: Vec<String> = [root.to_path_buf(), root.join("src")]
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let has = |exts: &[&str]| names.iter().any(|n| exts.iter().any(|x| n.ends_with(&format!(".{x}"))));
+        if has(&["asd", "lisp", "lsp", "cl"]) || has_asd(root) {
+            ProjectLanguage::CommonLisp
+        } else if names.iter().any(|n| n == "info.rkt") || has(&["rkt"]) {
+            ProjectLanguage::Racket
+        } else if has(&["ss", "sls", "scm", "sld"]) {
+            ProjectLanguage::Chez
+        } else {
+            ProjectLanguage::CommonLisp
+        }
+    }
 }
 
 /// How a new project gets its dependencies.
@@ -50,6 +93,10 @@ pub enum NewLanguage {
     Lisp,
     /// Coalton, a statically typed language inside Common Lisp.
     Coalton,
+    /// Chez Scheme: a program and an R6RS library beside it, with no dependency manager.
+    Chez,
+    /// Racket: a module and the info.rkt that makes the folder a package.
+    Racket,
 }
 
 const VENDOR_DIRS: [&str; 4] = ["vendor", "lib", "third_party", "deps"];
@@ -107,6 +154,10 @@ pub fn ocicl_runtime() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+fn name_of(root: &Path) -> String {
+    root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn has_asd(dir: &Path) -> bool {
     walk_has_asd(dir, 3)
 }
@@ -125,7 +176,17 @@ fn walk_has_asd(dir: &Path, depth: usize) -> bool {
 
 impl Project {
     pub fn detect(root: &Path) -> Project {
+        let language = ProjectLanguage::detect(root);
         let mut managers = Vec::new();
+        if language != ProjectLanguage::CommonLisp {
+            if language == ProjectLanguage::Racket && root.join("info.rkt").is_file() {
+                managers.push(DepManager::Raco);
+            }
+            if language == ProjectLanguage::Chez && root.join("Akku.manifest").is_file() {
+                managers.push(DepManager::Akku);
+            }
+            return Project { root: root.display().to_string(), name: name_of(root), language, managers };
+        }
         if root.join("qlfile").is_file() {
             let setup = root.join(".qlot/setup.lisp");
             managers.push(DepManager::Qlot { installed: setup.is_file(), setup: setup.display().to_string() });
@@ -152,11 +213,7 @@ impl Project {
                 managers.push(DepManager::Quicklisp { setup: setup.display().to_string() });
             }
         }
-        Project {
-            root: root.display().to_string(),
-            name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            managers,
-        }
+        Project { root: root.display().to_string(), name: name_of(root), language, managers }
     }
 
     /// Plain ASDF forms that prepare an image for this project, in load order.
@@ -177,6 +234,8 @@ impl Project {
                     load(runtime),
                 ])),
                 DepManager::Vendor { dirs } => trees.extend(dirs.iter().map(|d| tree(d))),
+                // Scheme projects run no SBCL setup.
+                DepManager::Raco | DepManager::Akku => {}
             }
         }
         forms.push(Sexp::list([Sexp::sym("uiop:chdir"), dir(&self.root)]));
@@ -263,6 +322,8 @@ fn main_file(language: NewLanguage) -> &'static str {
     match language {
         NewLanguage::Lisp => "src/main.lisp",
         NewLanguage::Coalton => "src/main.ct",
+        NewLanguage::Chez => "main.ss",
+        NewLanguage::Racket => "main.rkt",
     }
 }
 
@@ -277,6 +338,11 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     if !valid_name(name) {
         return Err(std::io::Error::other("project names use lowercase letters, digits and dashes"));
     }
+    match language {
+        NewLanguage::Chez => return create_chez(parent, name),
+        NewLanguage::Racket => return create_racket(parent, name),
+        NewLanguage::Lisp | NewLanguage::Coalton => {}
+    }
     if language == NewLanguage::Coalton && deps != NewDeps::Ocicl {
         return Err(std::io::Error::other(COALTON_NEEDS_OCICL));
     }
@@ -290,6 +356,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     // Coalton's own file type, .ct, is Lisp syntax that coalton-asdf compiles with Coalton's reader.
     let (asdf_extensions, depends, uses, main_kind) = match language {
         NewLanguage::Lisp => ("", "", "#:cl", ":file"),
+        NewLanguage::Chez | NewLanguage::Racket => unreachable!("Scheme projects are made above"),
         // coalton-asdf ships inside the coalton release, so a manager that fetches by
         // release, as ocicl does, finds it only once coalton is there.
         NewLanguage::Coalton => ("  :defsystem-depends-on (\"coalton\" \"coalton-asdf\")\n", "\"coalton\"", "#:coalton #:coalton-prelude", ":ct-file"),
@@ -336,6 +403,7 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
   (write-line (greet "world")))
 "#
                 ),
+                NewLanguage::Chez | NewLanguage::Racket => unreachable!("Scheme projects are made above"),
                 NewLanguage::Coalton => format!(
                     r#"(in-package #:{name})
 
@@ -379,6 +447,205 @@ pub fn create(parent: &Path, name: &str, deps: NewDeps, language: NewLanguage) -
     Ok(root)
 }
 
+/// Writes FILES under a new folder PARENT/NAME, and leaves an existing folder alone.
+fn write_project(parent: &Path, name: &str, files: &[(String, String)]) -> std::io::Result<PathBuf> {
+    let root = parent.join(name);
+    if root.exists() {
+        return Err(std::io::Error::other(format!("{} already exists", root.display())));
+    }
+    for (path, body) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(&root))?;
+        std::fs::write(path, body)?;
+    }
+    Ok(root)
+}
+
+/// Creates a Chez Scheme project: the program `main.ss`, the library `(NAME)` in
+/// `src/`, a test script, and a Makefile that runs both with `src/` on the library path.
+fn create_chez(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    write_project(
+        parent,
+        name,
+        &[
+            (
+                format!("src/{name}.sls"),
+                format!(
+                    r#"(library ({name})
+  (export greet)
+  (import (rnrs))
+
+  (define (greet name)
+    (string-append "Hello, " name "!")))
+"#
+                ),
+            ),
+            (
+                main_file(NewLanguage::Chez).into(),
+                format!(
+                    r#"(import (rnrs) ({name}))
+
+(display (greet "world"))
+(newline)
+"#
+                ),
+            ),
+            (
+                "tests/run.ss".into(),
+                format!(
+                    r#"(import (rnrs) ({name}))
+
+(define failures 0)
+
+(define (check name actual expected)
+  (unless (equal? actual expected)
+    (set! failures (+ failures 1))
+    (display "FAIL ")
+    (display name)
+    (display ": expected ")
+    (write expected)
+    (display ", got ")
+    (write actual)
+    (newline)))
+
+(check "greet" (greet "Chez") "Hello, Chez!")
+
+(if (zero? failures)
+    (begin (display "All tests passed.") (newline))
+    (error 'tests "tests failed" failures))
+"#
+                ),
+            ),
+            (
+                "Makefile".into(),
+                "CHEZ ?= $(shell command -v chez || command -v chezscheme || command -v scheme)\n\n\
+                 run:\n\t$(CHEZ) --libdirs src --script main.ss\n\n\
+                 test:\n\t$(CHEZ) --libdirs src --script tests/run.ss\n\n\
+                 .PHONY: run test\n"
+                    .into(),
+            ),
+            // Chez writes compiled libraries as .so files, and whole programs as .wpo files.
+            (".gitignore".into(), "*.so\n*.wpo\n".into()),
+            (
+                "README.md".into(),
+                format!(
+                    r#"# {name}
+
+A Chez Scheme program and its library.
+
+- `main.ss` is the program.
+- `src/{name}.sls` is the library `({name})`.
+- `tests/run.ss` tests the library.
+
+## Run
+
+    make run
+
+This runs `chez --libdirs src --script main.ss`. Some systems name the program
+`scheme` or `chezscheme`. Set `CHEZ` to choose it, as in `make run CHEZ=scheme`.
+
+## Test
+
+    make test
+"#
+                ),
+            ),
+        ],
+    )
+}
+
+/// Creates a Racket package: `main.rkt`, a module with a main submodule, a rackunit
+/// test in `tests/`, and the `info.rkt` that lets `raco pkg install` install the folder.
+fn create_racket(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
+    write_project(
+        parent,
+        name,
+        &[
+            (
+                "info.rkt".into(),
+                format!(
+                    r#"#lang info
+(define collection "{name}")
+(define deps '("base"))
+(define build-deps '("rackunit-lib"))
+(define pkg-desc "{name}")
+(define version "0.1.0")
+"#
+                ),
+            ),
+            (
+                main_file(NewLanguage::Racket).into(),
+                format!(
+                    r#"#lang racket/base
+
+(provide greet)
+
+(define (greet name)
+  (string-append "Hello, " name "!"))
+
+(module+ main
+  (require racket/cmdline)
+  (define who (make-parameter "world"))
+  (command-line
+   #:program "{name}"
+   #:once-each
+   [("-n" "--name") name "Who to greet" (who name)]
+   #:args ()
+   (displayln (greet (who)))))
+"#
+                ),
+            ),
+            // The tests are in their own module, so main.rkt loads without rackunit installed.
+            (
+                "tests/main-test.rkt".into(),
+                r#"#lang racket/base
+
+(module+ test
+  (require rackunit "../main.rkt")
+
+  (test-case "greet"
+    (check-equal? (greet "Racket") "Hello, Racket!")))
+"#
+                .into(),
+            ),
+            // Racket compiles modules into compiled/ folders beside them, and raco setup writes doc/.
+            (".gitignore".into(), "compiled/\n/doc/\n.DS_Store\n*~\n".into()),
+            (
+                "README.md".into(),
+                format!(
+                    r#"# {name}
+
+A Racket package.
+
+- `main.rkt` is the package's module. Its `main` submodule is the program.
+- `tests/main-test.rkt` tests it with rackunit.
+- `info.rkt` names the packages it needs.
+
+## Run
+
+    racket main.rkt
+    racket main.rkt --name Racket
+
+## Test
+
+    raco pkg install --auto rackunit-lib
+    raco test tests
+
+The first command is needed once, when rackunit is not installed.
+
+## Install
+
+    raco pkg install --auto
+
+This installs the folder as the `{name}` collection, so other code can
+`(require {name})`.
+"#
+                ),
+            ),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +655,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_project_is_in_the_language_its_files_are_in() {
+        let at = |name: &str, files: &[&str]| {
+            let root = tmp(name);
+            for f in files {
+                let path = root.join(f);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+            Project::detect(&root)
+        };
+        assert_eq!(at("lang-empty", &[]).language, ProjectLanguage::CommonLisp, "an empty folder stays Common Lisp");
+        assert_eq!(at("lang-cl", &["app.asd", "src/main.lisp"]).language, ProjectLanguage::CommonLisp);
+        assert_eq!(at("lang-cl-scm", &["app.asd", "tools/x.scm", "notes.rkt"]).language, ProjectLanguage::CommonLisp, "a system definition wins");
+        assert_eq!(at("lang-qlot", &["qlfile", "main.rkt"]).language, ProjectLanguage::CommonLisp);
+        assert_eq!(at("lang-cl-deep", &["systems/app/app.asd", "bench.ss", "notes.rkt"]).language, ProjectLanguage::CommonLisp, "a system in a subfolder wins");
+        assert_eq!(at("lang-cl-script", &["main.lisp", "build.scm"]).language, ProjectLanguage::CommonLisp, "Lisp source without a system stays Common Lisp");
+        assert_eq!(at("lang-racket", &["info.rkt"]).language, ProjectLanguage::Racket);
+        assert_eq!(at("lang-racket-src", &["src/main.rkt"]).language, ProjectLanguage::Racket);
+        assert_eq!(at("lang-chez", &["main.ss", "lib/util.sls"]).language, ProjectLanguage::Chez);
+        assert_eq!(at("lang-chez-src", &["src/points.sls"]).language, ProjectLanguage::Chez);
+        let chez = at("lang-chez-managers", &["main.ss"]);
+        assert!(chez.managers.is_empty(), "a Chez project has no Common Lisp dependency managers: {:?}", chez.managers);
+        assert_eq!(at("lang-chez-akku", &["main.ss", "Akku.manifest"]).managers, vec![DepManager::Akku]);
+        assert_eq!(at("lang-racket-pkg", &["main.rkt", "info.rkt"]).managers, vec![DepManager::Raco]);
+        assert!(at("lang-racket-bare", &["main.rkt"]).managers.is_empty(), "a Racket folder with no info.rkt is no package");
+        assert!(!at("lang-cl-info", &["app.asd", "info.rkt", "Akku.manifest"]).managers.iter().any(|m| matches!(m, DepManager::Raco | DepManager::Akku)));
     }
 
     #[test]
@@ -416,7 +712,7 @@ mod tests {
         // ocicl's runtime defines its version as a string constant, which loading it twice redefines.
         let runtime = root.join("ocicl-runtime.lisp");
         std::fs::write(&runtime, "(defpackage #:ocicl-runtime (:use #:cl))\n(in-package #:ocicl-runtime)\n(defconstant +version+ \"2.20.0\")\n").unwrap();
-        let p = Project { root: root.display().to_string(), name: "ocicl-again".into(), managers: vec![DepManager::Ocicl { runtime: runtime.display().to_string() }] };
+        let p = Project { root: root.display().to_string(), name: "ocicl-again".into(), language: ProjectLanguage::CommonLisp, managers: vec![DepManager::Ocicl { runtime: runtime.display().to_string() }] };
         let mut cmd = std::process::Command::new("sbcl");
         cmd.args(["--noinform", "--non-interactive", "--no-userinit"]);
         // A saved image has run the setup once already; starting from it runs it again.
@@ -468,6 +764,70 @@ mod tests {
         assert!(read("src/main.ct").contains("(coalton-toplevel\n  (declare greet (String -> String))"));
         assert!(read("src/package.lisp").contains("(:use #:coalton #:coalton-prelude)"));
         assert!(read("tests/main.lisp").contains("(co-zen:greet \"Lisp\")"), "tests call the Coalton function from Lisp");
+    }
+
+    #[test]
+    fn a_chez_project_is_a_program_a_library_and_tests_that_chez_runs() {
+        let parent = tmp("create-chez");
+        // Chez has no dependency manager, so the choice of one is not checked.
+        let root = create(&parent, "chez-zen", NewDeps::Ocicl, NewLanguage::Chez).unwrap();
+        assert_eq!(Project::detect(&root).language, ProjectLanguage::Chez);
+        for file in ["main.ss", "src/chez-zen.sls", "tests/run.ss", "Makefile", ".gitignore", "README.md"] {
+            assert!(root.join(file).is_file(), "{file}");
+        }
+        assert!(!root.join("chez-zen.asd").exists());
+        assert!(create(&parent, "chez-zen", NewDeps::Quicklisp, NewLanguage::Chez).is_err(), "an existing folder is left alone");
+        let chez = crate::session::find_chez();
+        if !chez.is_file() {
+            eprintln!("skipped running main.ss: Chez Scheme is not installed");
+            return;
+        }
+        let run = |script: &str| std::process::Command::new(&chez).args(["--libdirs", "src", "--script", script]).current_dir(&root).output().unwrap();
+        let out = run("main.ss");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
+        let out = run("tests/run.ss");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "All tests passed.\n");
+        let out = std::process::Command::new("make").args(["test", &format!("CHEZ={}", chez.display())]).current_dir(&root).output().unwrap();
+        assert!(out.status.success(), "the Makefile runs the tests: {}", String::from_utf8_lossy(&out.stderr));
+        std::fs::write(root.join("src/chez-zen.sls"), std::fs::read_to_string(root.join("src/chez-zen.sls")).unwrap().replace("!\"", "\"")).unwrap();
+        let out = run("tests/run.ss");
+        assert!(!out.status.success(), "a failed check fails the run");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("FAIL greet: expected \"Hello, Chez!\", got \"Hello, Chez\""));
+    }
+
+    #[test]
+    fn a_racket_project_is_a_package_whose_main_module_and_tests_racket_runs() {
+        let parent = tmp("create-racket");
+        let root = create(&parent, "racket-zen", NewDeps::Ocicl, NewLanguage::Racket).unwrap();
+        let project = Project::detect(&root);
+        assert_eq!(project.language, ProjectLanguage::Racket);
+        assert!(project.managers.iter().any(|m| matches!(m, DepManager::Raco { .. })), "{:?}", project.managers);
+        for file in ["main.rkt", "info.rkt", "tests/main-test.rkt", ".gitignore", "README.md"] {
+            assert!(root.join(file).is_file(), "{file}");
+        }
+        assert!(std::fs::read_to_string(root.join(".gitignore")).unwrap().starts_with("compiled/\n"));
+        assert!(!root.join("racket-zen.asd").exists());
+        assert!(create(&parent, "racket-zen", NewDeps::Quicklisp, NewLanguage::Racket).is_err(), "an existing folder is left alone");
+        let racket = crate::session::find_racket();
+        if !racket.is_file() {
+            eprintln!("skipped running main.rkt: Racket is not installed");
+            return;
+        }
+        let run = |args: &[&str]| std::process::Command::new(&racket).args(args).current_dir(&root).output().unwrap();
+        let out = run(&["main.rkt"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, world!\n");
+        let out = run(&["main.rkt", "--name", "Racket"]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, Racket!\n");
+        let rackunit = run(&["-e", "(require rackunit)"]).status.success();
+        if !rackunit {
+            eprintln!("skipped running the tests: rackunit is not installed");
+            return;
+        }
+        let out = run(&["-l", "racket/base", "-e", "(dynamic-require '(submod \"tests/main-test.rkt\" test) #f)"]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

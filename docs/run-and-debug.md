@@ -4,6 +4,9 @@ ZParen keeps one SBCL running for the project. Everything on this page works
 in that live image, so a fix you make while the debugger is open applies to
 the call that failed.
 
+A Chez Scheme or Racket project runs on Chez Scheme or Racket instead, with
+fewer tools. [Chez Scheme and Racket](scheme.md#run-and-debug) lists them.
+
 ![The REPL beside the debugger, with its restarts and backtrace, and the inspector on the right](screenshots/debugger.png)
 
 ## REPL and inspector
@@ -123,6 +126,9 @@ Both are made from the draft ANSI standard. To always see the HyperSpec, set
 `ZPAREN_HYPERSPEC` to its folder. A build without the Community Spec uses a
 HyperSpec from Quicklisp, or offers to install one. Hover a symbol to see its documentation, or its argument list when
 it has none. In Vim, `K` shows a symbol's documentation in a popup.
+
+In a Chez Scheme or Racket project, the panel shows their manuals. See
+[Chez Scheme and Racket](scheme.md#documentation).
 
 ## Sessions
 

@@ -1,6 +1,7 @@
 // Edits a system's :depends-on in its .asd file as text, so the rest of the
 // file, comments and layout included, stays as the user wrote it.
 
+import { COMMON_LISP } from "./syntax";
 import { type Node, parse } from "./tree";
 
 const atom = (text: string, n: Node | undefined) => (n ? text.slice(n.start, n.to) : "");
@@ -16,7 +17,7 @@ function forms(nodes: Node[]) {
 
 /** The (defsystem NAME ...) form for `system`, and its keyword arguments. */
 function findSystem(text: string, system: string) {
-  for (const top of parse(text)) {
+  for (const top of parse(COMMON_LISP, text)) {
     if (top.kind !== "list") continue;
     const [head, name, ...rest] = forms(top.children);
     if (!/^(asdf:)?defsystem$/i.test(atom(text, head)) || designatorName(atom(text, name)) !== system.toLowerCase()) continue;

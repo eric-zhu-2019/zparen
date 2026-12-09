@@ -82,6 +82,7 @@ Three decisions follow from that goal:
 | Edit | Vim keys that take a Lisp symbol such as `rect-shape` as one word, SLIME's Emacs sequences, parinfer, structural editing, rename across the project, checking as you type, go to definition, a right-click menu in the editor and the REPL that asks the assistant about the selection, split panes and a git gutter | [Edit code](docs/editing.md) |
 | Projects | ASDF systems with Quicklisp, ocicl, qlot or vendored dependencies, a dependency editor, builds and startup images | [Projects](docs/projects.md) |
 | Coalton | Coalton projects, `.ct` and `.coal` files, types on hover, and type errors on the expression Coalton blames | [Coalton](docs/coalton.md) |
+| Scheme | Chez Scheme and Racket projects with the same editor, a REPL, completion, argument lists, the debugger, their manuals in the Docs panel, Racket packages and `rackunit` tests | [Chez Scheme and Racket](docs/scheme.md) |
 | Learn | A course from your first form to a query compiler, after *ANSI Common Lisp* and *On Lisp*: 28 lessons with a file and FiveAM tests each, four projects from lesson 16 on (a spreadsheet, an inventory to debug, a test framework, a query engine), and a git branch per lesson that records your progress | [Learn Lisp](docs/learn.md) |
 | Panels | The Learn panel, the assistant, Documentation and the Inspector share the right side, with a tab for each view you opened, so you can go back to one as you left it | [Run and debug](docs/run-and-debug.md#repl-and-inspector) |
 | AI | An assistant that works in your image and answers with Claude or Codex, through an API key or your own Claude Code or Codex login, or with a local model on Ollama, LM Studio or another OpenAI-compatible server, answers formatted as Markdown with Copy, Insert and Eval on each code block, and an MCP server for Claude Code | [Assistant and MCP](docs/assistant.md) |
@@ -209,6 +210,7 @@ Without tests and generated code, ZParen is about 12,200 lines of TypeScript,
 | [Edit code](docs/editing.md) | Keys, Vim and Emacs bindings, structural editing, checking as you type, search and files |
 | [Projects](docs/projects.md) | Opening and creating projects, dependency managers, systems and startup images |
 | [Coalton](docs/coalton.md) | Coalton projects and files, types, the manual, and type errors |
+| [Chez Scheme and Racket](docs/scheme.md) | Scheme projects, their libraries, packages and tests, and what works in them |
 | [Learn Lisp](docs/learn.md) | The course: lessons, exercises, checks, and progress in git |
 | [Assistant and MCP](docs/assistant.md) | Claude, OpenAI, Claude Code and Codex in the app, and Claude Code over MCP |
 | [Plugins](docs/plugins.md) | Extending ZParen in Common Lisp |

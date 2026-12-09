@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { localBinding, localsAt } from "./scope";
+import { COMMON_LISP } from "./syntax";
 
 /** The binding found for the symbol at the `|` in `src`, shown as the text from there. */
 function bindingOf(src: string) {
   const pos = src.indexOf("|");
   const text = src.replace("|", "");
-  const at = localBinding(text, pos);
+  const at = localBinding(COMMON_LISP, text, pos);
   return at === null ? null : text.slice(at, at + 12);
 }
 
@@ -54,7 +55,7 @@ describe("local bindings for gd", () => {
 });
 
 describe("locals in scope, for completion", () => {
-  const at = (src: string) => localsAt(src.replace("|", ""), src.indexOf("|")).map((l) => (l.fn ? `#'${l.name}` : l.name));
+  const at = (src: string) => localsAt(COMMON_LISP, src.replace("|", ""), src.indexOf("|")).map((l) => (l.fn ? `#'${l.name}` : l.name));
 
   it("lists the innermost first and leaves out the name being typed", () => {
     expect(at("(defun f (rows &key limit) (let ((total 0)) (flet ((add (x) x)) (+ to|))))")).toEqual(["#'add", "total", "rows", "limit"]);

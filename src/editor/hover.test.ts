@@ -10,6 +10,8 @@ describe("trimDoc", () => {
   it("shows nothing for unknown or undocumented symbols", () => {
     expect(trimDoc("No such symbol, FOO.")).toBeNull();
     expect(trimDoc("Documentation for the symbol X:\n\n")).toBeNull();
+    expect(trimDoc("n is not defined."), "the Chez and Racket servers' answer for an unknown name").toBeNull();
+    expect(trimDoc("Function: says x is not defined."), "documentation that only mentions the words stays").not.toBeNull();
   });
 
   it("shortens long documentation", () => {

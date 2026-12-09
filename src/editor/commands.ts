@@ -13,10 +13,12 @@ import { designatorToken } from "../lisp/designators";
 import { localBinding, localsAt } from "../lisp/scope";
 import type { Fix } from "../protocol/Fix";
 import type { Note } from "../protocol/Note";
-import { appendTranscript, set, useStore } from "../store";
+import { appendTranscript, hasFeature, projectLanguage, set, useStore } from "../store";
 import { markTour } from "../tour";
 import { showInline } from "./inline";
 import { lispPackage, regionOf, toRegion } from "./region";
+import { syntaxOf } from "./syntax";
+import type { Syntax } from "../lisp/syntax";
 
 export const viewPath = new WeakMap<EditorView, string>();
 
@@ -66,7 +68,7 @@ function currentForm(view: EditorView) {
   const text = view.state.doc.toString();
   const sel = view.state.selection.main;
   if (!sel.empty) return { from: sel.from, to: sel.to, text: text.slice(sel.from, sel.to) };
-  const r = formAtOrBefore(text, sel.head);
+  const r = formAtOrBefore(syntaxOf(view.state), text, sel.head);
   return r ? { ...r, text: text.slice(r.from, r.to) } : null;
 }
 
@@ -81,7 +83,7 @@ const COALTON_BLOCK = /^\(\s*(coalton:)?coalton-toplevel[\s)]/i;
 export function evalForm(view: EditorView): boolean {
   const form = currentForm(view);
   if (!form) return false;
-  const def = view.state.selection.main.empty ? definitions(form.text)[0] : undefined;
+  const def = view.state.selection.main.empty ? definitions(syntaxOf(view.state), form.text)[0] : undefined;
   if (def && def.offset === 0) return compileDefinition(view, form, def.name);
   // A Coalton block defines what it holds, and compiling reports its type errors as notes.
   if (view.state.selection.main.empty && COALTON_BLOCK.test(form.text)) return compileDefinition(view, form, "coalton-toplevel");
@@ -94,7 +96,7 @@ export function evalLastForm(view: EditorView): boolean {
   // Vim's block cursor covers a character, so the point Emacs means is just after it.
   const vim = getCM(view)?.state.vim as { insertMode?: boolean } | undefined;
   const head = view.state.selection.main.head;
-  const node = formBefore(text, vim && !vim.insertMode ? Math.min(head + 1, text.length) : head);
+  const node = formBefore(syntaxOf(view.state), text, vim && !vim.insertMode ? Math.min(head + 1, text.length) : head);
   if (!node) return false;
   return evaluate(view, { from: node.from, to: node.to, text: text.slice(node.from, node.to) });
 }
@@ -159,7 +161,8 @@ function compileDefinition(view: EditorView, form: { from: number; to: number; t
       if (r.kind !== "compiled") return;
       if (path) set((s) => ({ notes: { ...s.notes, [path]: [...(s.notes[path] ?? []).filter((n) => !inRange(n, form)), ...r.notes] } }));
       const failed = !r.success || r.notes.some((n) => n.severity === "error" || n.severity === "read-error");
-      const label = name.toUpperCase();
+      // Common Lisp prints names in upper case. Scheme keeps the case they were written in.
+      const label = syntaxOf(view.state).foldCase ? name.toUpperCase() : name;
       const text = failed ? "compile failed" : r.notes.length ? `${label} (${r.notes.length} note${r.notes.length > 1 ? "s" : ""})` : label;
       view.dispatch({ effects: showInline.of({ ...at, kind: failed ? "error" : "result", text }) });
     })
@@ -203,11 +206,12 @@ export function compileFile(view: EditorView): boolean {
 }
 
 export function macroexpand(view: EditorView, all = false): boolean {
-  if (!all) return macrostep(view);
+  if (!all && hasFeature("macrostep")) return macrostep(view);
   const text = view.state.doc.toString();
   const head = view.state.selection.main.head;
-  const start = enclosingLists(text, head + 1).pop();
-  const end = start === undefined ? undefined : listEnd(text, start);
+  const syntax = syntaxOf(view.state);
+  const start = enclosingLists(syntax, text, head + 1).pop();
+  const end = start === undefined ? undefined : listEnd(syntax, text, start);
   if (start === undefined || end === undefined) return false;
   actions.lisp({ op: "macroexpand", form: text.slice(start, end), package: bufferPackage(view), all }).then((r) => {
     if (r.kind === "text") view.dispatch({ effects: showInline.of({ from: start, to: end, kind: "expansion", text: r.text }) });
@@ -222,7 +226,8 @@ export function macroexpand(view: EditorView, all = false): boolean {
 export function macrostep(view: EditorView): boolean {
   const text = view.state.doc.toString();
   const pkg = bufferPackage(view);
-  const starts = enclosingLists(text, view.state.selection.main.head + 1).reverse();
+  const syntax = syntaxOf(view.state);
+  const starts = enclosingLists(syntax, text, view.state.selection.main.head + 1).reverse();
   if (!starts.length) return false;
   const expand = async (form: string) => {
     const r = await actions.lisp({ op: "macrostep", form, package: pkg }).catch((e) => ({ kind: "text" as const, text: String(e.message ?? e) }));
@@ -231,23 +236,23 @@ export function macrostep(view: EditorView): boolean {
   (async () => {
     let reason = "Not inside a macro form";
     for (const start of starts.slice(0, 8)) {
-      const end = listEnd(text, start);
+      const end = listEnd(syntax, text, start);
       if (end === undefined) continue;
       const r = await expand(text.slice(start, end));
       if (typeof r !== "string") {
-        view.dispatch({ effects: showInline.of({ from: start, to: end, kind: "macrostep", text: r.text, macros: r.macros, expand }) });
+        view.dispatch({ effects: showInline.of({ from: start, to: end, kind: "macrostep", text: r.text, macros: r.macros, expand, syntax }) });
         return;
       }
       if (!r.startsWith("Not a macro")) reason = r;
     }
     const at = starts[0];
-    view.dispatch({ effects: showInline.of({ from: at, to: listEnd(text, at) ?? at, kind: "error", text: reason }) });
+    view.dispatch({ effects: showInline.of({ from: at, to: listEnd(syntax, text, at) ?? at, kind: "error", text: reason }) });
   })();
   return true;
 }
 
 export function disassembleAtCursor(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   actions
     .lisp({ op: "disassemble", name: sym.name, package: bufferPackage(view) })
@@ -257,7 +262,7 @@ export function disassembleAtCursor(view: EditorView): boolean {
 }
 
 export function toggleTraceAtCursor(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   actions
     .toggleTrace(sym.name, bufferPackage(view))
@@ -275,7 +280,7 @@ export function profileAtCursor(view: EditorView): boolean {
 }
 
 export function describeSymbol(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   actions.lisp({ op: "describe", symbol: sym.name, package: bufferPackage(view) }).then((r) => {
     if (r.kind === "text") view.dispatch({ effects: showInline.of({ from: sym.from, to: sym.to, kind: "doc", text: r.text }) });
@@ -285,31 +290,31 @@ export function describeSymbol(view: EditorView): boolean {
 
 /** Opens the documentation panel on the symbol at the cursor, with its page in the standard. */
 export function documentSymbol(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   actions.showDocs(sym.name, bufferPackage(view));
   return true;
 }
 
 export function goToDefinition(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   const path = viewPath.get(view);
   const text = view.state.doc.toString();
   // A local variable or function first, as Vim's gd goes to the local declaration.
-  const local = localBinding(text, view.state.selection.main.head);
+  const local = localBinding(syntaxOf(view.state), text, view.state.selection.main.head);
   if (path && local !== null && local !== sym.from) {
     void actions.navigate(path, local);
     return true;
   }
-  actions.findDefinition(sym.name, bufferPackage(view), path ? { path, text } : undefined).then((found) => {
+  actions.findDefinition(sym.name, bufferPackage(view), path ? { path, text, syntax: syntaxOf(view.state) } : undefined).then((found) => {
     if (!found) view.dispatch({ effects: showInline.of({ from: sym.from, to: sym.to, kind: "error", text: `no definition of ${sym.name} found` }) });
   });
   return true;
 }
 
 export function findReferencesAtCursor(view: EditorView): boolean {
-  const sym = symbolAt(view.state.doc.toString(), view.state.selection.main.head);
+  const sym = symbolAt(syntaxOf(view.state), view.state.doc.toString(), view.state.selection.main.head);
   if (!sym) return false;
   actions.findReferences(sym.name, bufferPackage(view));
   return true;
@@ -318,7 +323,7 @@ export function findReferencesAtCursor(view: EditorView): boolean {
 export function inspectAtCursor(view: EditorView): boolean {
   const sel = view.state.selection.main;
   const text = view.state.doc.toString();
-  const form = sel.empty ? symbolAt(text, sel.head)?.name : text.slice(sel.from, sel.to);
+  const form = sel.empty ? symbolAt(syntaxOf(view.state), text, sel.head)?.name : text.slice(sel.from, sel.to);
   if (!form) return false;
   actions.inspectForm(form, bufferPackage(view));
   return true;
@@ -358,12 +363,28 @@ async function designatorCompletions(kind: "package" | "system", prefix: string,
   return { from, options, validFor: /^[\w.+/-]*$/ };
 }
 
+/** After `#lang ` in a Racket file, the languages the installed Racket can read. */
+async function languageCompletions(ctx: CompletionContext): Promise<CompletionResult | null> {
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  const m = /^#lang[ \t]+(\S*)$/.exec(line.text.slice(0, ctx.pos - line.from));
+  if (!m) return null;
+  const r = await actions.lisp({ op: "listLanguages" }).catch(() => null);
+  if (ctx.aborted || r?.kind !== "names") return null;
+  return { from: ctx.pos - m[1].length, options: r.items.map((label) => ({ label, type: "namespace", detail: "language" })), validFor: /^\S*$/ };
+}
+
 export async function lispCompletions(ctx: CompletionContext): Promise<CompletionResult | null> {
+  if (projectLanguage().id === "racket") {
+    const languages = await languageCompletions(ctx);
+    if (languages || ctx.aborted) return languages;
+  }
   const lisp = lispText(ctx.state, ctx.pos);
   if (!lisp) return null;
   const { text, pos } = lisp;
-  const token = designatorToken(text, pos);
-  if (token && (token.prefix.length >= 1 || ctx.explicit)) {
+  const syntax = syntaxOf(ctx.state);
+  const token = designatorToken(syntax, text, pos);
+  // Package and system names are Common Lisp's.
+  if (token && hasFeature("packages") && (token.prefix.length >= 1 || ctx.explicit)) {
     const r = await actions.lisp({ op: "designatorAt", text: token.form }).catch(() => null);
     if (ctx.aborted) return null;
     const kind = r?.kind === "text" ? r.text : null;
@@ -373,21 +394,21 @@ export async function lispCompletions(ctx: CompletionContext): Promise<Completio
     }
   }
   let from = pos;
-  while (from > 0 && isSymbolChar(text[from - 1])) from--;
+  while (from > 0 && isSymbolChar(text[from - 1], syntax)) from--;
   const prefix = text.slice(from, pos).replace(/^#'/, "");
   // A colon alone opens the list only for the keyword arguments of the call around it.
   const keyword = prefix.startsWith(":");
   if (prefix.length < 2 && !ctx.explicit && prefix !== ":") return null;
   if (/^[0-9]/.test(prefix)) return null;
   const pkg = statePackage(ctx.state, text, pos);
-  const form = keyword ? autodocForm(text, pos) : null;
+  const form = keyword ? autodocForm(syntax, text, pos) : null;
   const r = await actions.lisp({ op: "complete", prefix, package: pkg, form }).catch(() => null);
   if (ctx.aborted || !r || r.kind !== "completions") return null;
-  const top = formAtOrBefore(text, pos);
+  const top = formAtOrBefore(syntax, text, pos);
   const start = top && top.from <= pos ? top.from : pos;
-  const end = top && top.from <= pos ? (listEnd(text, top.from) ?? text.length) : pos;
-  const locals = keyword ? [] : localsAt(text.slice(start, end), pos - start);
-  const choices = orderCompletions(r.items, prefix, locals, keyword ? [] : symbolDefinitions(text)).slice(0, 99);
+  const end = top && top.from <= pos ? (listEnd(syntax, text, top.from) ?? text.length) : pos;
+  const locals = keyword ? [] : localsAt(syntax, text.slice(start, end), pos - start);
+  const choices = orderCompletions(r.items, prefix, locals, keyword ? [] : symbolDefinitions(syntax, text)).slice(0, 99);
   if (choices.length === 0) return null;
   const options: Completion[] = choices.map((c, i) => ({
     label: c.label,
@@ -400,7 +421,7 @@ export async function lispCompletions(ctx: CompletionContext): Promise<Completio
 }
 
 /** The file's top-level definitions of symbols, not of packages or systems. */
-const symbolDefinitions = (text: string) => definitions(text).filter((d) => !/package|system/.test(d.kind) && /^[^#:"|]/.test(d.name));
+const symbolDefinitions = (syntax: Syntax, text: string) => definitions(syntax, text).filter((d) => !/package|system/.test(d.kind) && /^[^#:"|]/.test(d.name));
 
 const DEFINED_TYPES: Record<string, string> = { defun: "function", defgeneric: "function", defmacro: "keyword", defclass: "class", defstruct: "class", deftype: "type" };
 
@@ -437,7 +458,7 @@ export function updateArglist(view: EditorView) {
   hintTimer = setTimeout(async () => {
     const lisp = lispText(view.state, view.state.selection.main.head);
     if (!lisp) return;
-    const form = autodocForm(lisp.text, lisp.pos);
+    const form = autodocForm(syntaxOf(view.state), lisp.text, lisp.pos);
     const seq = ++hintSeq;
     if (!form) return;
     const r = await actions.lisp({ op: "autodoc", form, package: statePackage(view.state, lisp.text, lisp.pos) }).catch(() => null);
@@ -474,15 +495,21 @@ const projectRelative = (path: string) => {
 };
 
 /** Hands a compiler note to the assistant, with where it is, to explain and fix. */
+/** The program whose messages the notes are: SBCL, or the Scheme a project runs on. */
+function noteSource(): string {
+  const { runtime, name } = projectLanguage();
+  return runtime === "Lisp" ? "SBCL" : name;
+}
+
 function askToFix(view: EditorView, from: number, n: Note) {
   const path = viewPath.get(view);
   if (!path) return;
   const line = view.state.doc.lineAt(from);
   const doc = view.state.doc.toString();
-  const r = formAtOrBefore(doc, from);
+  const r = formAtOrBefore(syntaxOf(view.state), doc, from);
   const form = r ? doc.slice(r.from, r.to) : null;
   const text = [
-    `SBCL reports this ${n.severity.replace("-", " ")} in ${projectRelative(path)} at line ${line.number}:`,
+    `${noteSource()} reports this ${n.severity.replace("-", " ")} in ${projectRelative(path)} at line ${line.number}:`,
     "",
     n.message,
     "",
@@ -516,12 +543,12 @@ function applyFix(view: EditorView, at: number, fix: Fix) {
   view.dispatch({ changes: { from: at, to: at + fix.old.length, insert: fix.text }, userEvent: "input" });
 }
 
-export function notesToDiagnostics(notes: Note[], text: string): Diagnostic[] {
+export function notesToDiagnostics(syntax: Syntax, notes: Note[], text: string): Diagnostic[] {
   return notes
     .filter((n) => n.location?.offset != null)
     .map((n) => {
       const at = Math.min(Math.max(0, n.location!.offset!), text.length);
-      const end = text[at] === "(" ? (listEnd(text, at) ?? at + 1) : (symbolAt(text, at)?.to ?? at);
+      const end = text[at] === "(" ? (listEnd(syntax, text, at) ?? at + 1) : (symbolAt(syntax, text, at)?.to ?? at);
       // SBCL places a note at the form it was compiling; the symbol it names is more exact.
       const symbol = noteSymbol(n.message);
       const exact = symbol ? symbolIn(text, at, end, symbol) : null;
@@ -535,7 +562,7 @@ export function notesToDiagnostics(notes: Note[], text: string): Diagnostic[] {
         severity,
         message: briefMessage(n.message),
         // The box's color is not the only sign of how serious a note is.
-        source: `SBCL ${severity === "info" ? "note" : severity}`,
+        source: `${noteSource()} ${severity === "info" ? "note" : severity}`,
         actions: [
           ...n.fixes.map((f) => ({ name: f.label[0].toUpperCase() + f.label.slice(1), apply: (view: EditorView, at: number) => applyFix(view, at + f.offset - from, f) })),
           { name: "Copy", apply: () => void navigator.clipboard.writeText(n.message) },

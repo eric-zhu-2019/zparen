@@ -6,7 +6,9 @@ import type { EditorView } from "@codemirror/view";
 import type { EditorContext } from "../protocol/EditorContext";
 import * as actions from "../actions";
 import { symbolAt } from "../lisp/forms";
-import { get, set } from "../store";
+import { syntaxOf } from "./syntax";
+import type { Feature } from "../language";
+import { get, hasFeature, set } from "../store";
 import {
   compileForm,
   contextOf,
@@ -28,6 +30,12 @@ export type MenuItem = { id: string; label: string; run: (view: EditorView) => u
 
 /** A menu's items, with null where a separator goes. */
 export type Menu = (MenuItem | null)[];
+
+/** Menu items a language may lack, by the feature each needs. */
+const NEEDS: Record<string, Feature> = { inspect: "inspector", "inspect-symbol": "inspector", profile: "profile", rename: "rename", trace: "trace", disassemble: "disassemble" };
+
+/** MENU without the items the project's language lacks. */
+export const supported = (menu: Menu): Menu => menu.filter((item) => !item || !NEEDS[item.id] || hasFeature(NEEDS[item.id]));
 
 /** What the assistant is asked when the user asks it to explain code. */
 export const EXPLAIN = "Explain what this code does, step by step, and point out anything surprising in it.";
@@ -95,7 +103,7 @@ export function editorMenu(view: EditorView): Menu {
   const sel = view.state.selection.main;
   const picked = !sel.empty;
   const text = view.state.doc.toString();
-  const symbol = picked ? null : symbolAt(text, sel.head);
+  const symbol = picked ? null : symbolAt(syntaxOf(view.state), text, sel.head);
   const what = picked ? "Selection" : "Form";
   const items: Menu = [
     { id: "explain", label: picked ? "Explain This Code" : "Explain This Form", run: withCode((c, l) => askNow(c, l, EXPLAIN)) },
@@ -123,5 +131,5 @@ export function editorMenu(view: EditorView): Menu {
     );
   }
   if (picked) items.push(null, ...(view.state.readOnly ? [] : [{ id: "cut", label: "Cut", run: cut }]), { id: "copy", label: "Copy", run: copy });
-  return items;
+  return supported(items);
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { bindings, displayKey, keyOf, noteOf, pluginBindings, type Category } from "../keys";
 import { usePlugins } from "../plugins";
-import { set, useStore } from "../store";
+import { hasFeature, set, useStore } from "../store";
 import { useReturnFocus } from "./focus";
 
 const ORDER: Category[] = ["Lisp", "Structure", "Navigation", "Editing", "REPL", "Debugger", "Tools", "Project", "Window", "Plugins"];
@@ -15,12 +15,13 @@ export function HelpScreen() {
     // Every word typed must appear: a scattered match is noise across long labels.
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = [...bindings, ...pluginBindings(commands)].filter((b) => {
+      if (b.feature && !hasFeature(b.feature)) return false;
       const key = keyOf(b);
       const text = `${b.label} ${key ? displayKey(key) : ""} ${key ?? ""} ${b.vim ?? ""} ${b.emacs ?? ""} ${noteOf(b) ?? ""}`.toLowerCase();
       return terms.every((t) => text.includes(t));
     });
     return ORDER.map((c) => [c, hits.filter((b) => b.category === c)] as const).filter(([, list]) => list.length);
-  }, [query, commands]);
+  }, [query, commands, open]);
   if (!open) return null;
   const close = () => set({ help: false });
   return (

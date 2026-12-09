@@ -4,7 +4,7 @@ import { showLesson, useLearn } from "../learn/learn";
 import type { Debugger as Dbg } from "../protocol/Debugger";
 import type { Local } from "../protocol/Local";
 import { updateSettings, useSettings } from "../settings";
-import { activeDebugger, set, threadKey, useStore } from "../store";
+import { activeDebugger, hasFeature, set, threadKey, useStore } from "../store";
 import {
   bareName,
   codeParts,
@@ -43,6 +43,8 @@ function FrameDetail({ dbg, frame, args }: { dbg: Dbg; frame: number; args: stri
   const [out, setOut] = useState("");
   const [temps, setTemps] = useState(false);
   const restartable = dbg.frames.find((f) => f.index === frame)?.restartable;
+  const restarts = useStore((s) => hasFeature("restarts", s));
+  const inspector = useStore((s) => hasFeature("inspector", s));
   // The frame's source is marked in the editor, without its values yet.
   const wantsValues = useStore((s) => s.debugSpot?.frame === frame && s.debugSpot.thread === threadKey(dbg.thread) && s.debugSpot.level === dbg.level && !s.debugSpot.values);
 
@@ -69,7 +71,7 @@ function FrameDetail({ dbg, frame, args }: { dbg: Dbg; frame: number; args: stri
       <span className="name" title={l.name}>
         {bareName(l.name)}
       </span>
-      <span className="value" title="Inspect" onClick={() => actions.inspectFrameVar(dbg.thread, frame, l.id)}>
+      <span className="value" title={inspector ? "Inspect" : undefined} onClick={() => inspector && actions.inspectFrameVar(dbg.thread, frame, l.id)}>
         {l.value}
       </span>
     </div>
@@ -93,22 +95,26 @@ function FrameDetail({ dbg, frame, args }: { dbg: Dbg; frame: number; args: stri
         <button className="btn" onClick={() => actions.showFrame(dbg, frame)}>
           Show source
         </button>
-        <button
-          className="btn"
-          disabled={!restartable}
-          title={restartable ? "Unwind to this frame and call it again, using current definitions" : "This frame cannot be restarted"}
-          onClick={() => actions.restartFrame(dbg.thread, frame)}
-        >
-          <Icon name="restart" size={11} /> Restart frame
-        </button>
-        <button
-          className="btn"
-          disabled={!form.trim()}
-          title="Make this frame return the value of the form below"
-          onClick={() => actions.lisp({ op: "returnFromFrame", thread: dbg.thread, frame, form })}
-        >
-          Return value
-        </button>
+        {restarts && (
+          <>
+            <button
+              className="btn"
+              disabled={!restartable}
+              title={restartable ? "Unwind to this frame and call it again, using current definitions" : "This frame cannot be restarted"}
+              onClick={() => actions.restartFrame(dbg.thread, frame)}
+            >
+              <Icon name="restart" size={11} /> Restart frame
+            </button>
+            <button
+              className="btn"
+              disabled={!form.trim()}
+              title="Make this frame return the value of the form below"
+              onClick={() => actions.lisp({ op: "returnFromFrame", thread: dbg.thread, frame, form })}
+            >
+              Return value
+            </button>
+          </>
+        )}
       </div>
       <form
         className="frame-eval"
@@ -117,7 +123,7 @@ function FrameDetail({ dbg, frame, args }: { dbg: Dbg; frame: number; args: stri
           evalInFrame();
         }}
       >
-        <input placeholder="Evaluate in this frame, or a value to return…" value={form} onChange={(e) => setForm(e.target.value)} />
+        <input placeholder={restarts ? "Evaluate in this frame, or a value to return…" : "Evaluate in this frame…"} value={form} onChange={(e) => setForm(e.target.value)} />
       </form>
       {out && (
         <div className="frame-eval out">
@@ -393,14 +399,17 @@ function Condition({ dbg, summary }: { dbg: Dbg; summary: Summary | null }) {
 
 function HeadButtons({ dbg, summary }: { dbg: Dbg; summary: Summary | null }) {
   const [help, setHelp] = useState(false);
+  const inspector = useStore((s) => hasFeature("inspector", s));
   return (
     <>
       <button className="btn" onClick={() => void actions.explainError(dbg, summary)} title="Ask the assistant what went wrong and how to fix it">
         <Icon name="sparkle" size={12} /> Explain
       </button>
-      <button className="btn" onClick={() => actions.inspectCondition(dbg.thread)} title="Inspect the condition object">
-        <Icon name="eye" size={12} /> Inspect
-      </button>
+      {inspector && (
+        <button className="btn" onClick={() => actions.inspectCondition(dbg.thread)} title="Inspect the condition object">
+          <Icon name="eye" size={12} /> Inspect
+        </button>
+      )}
       <button className="btn icon-only" aria-label="How the debugger works" aria-expanded={help} title="How the debugger works" onClick={() => setHelp(!help)}>
         ?
       </button>

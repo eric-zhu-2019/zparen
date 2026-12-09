@@ -3,6 +3,7 @@
 
 import type { MacroSpot } from "../protocol/MacroSpot";
 import { listEnd } from "../lisp/forms";
+import { COMMON_LISP, type Syntax } from "../lisp/syntax";
 
 export type Expansion = { text: string; macros: MacroSpot[] };
 
@@ -14,8 +15,8 @@ export type Expand = (form: string) => Promise<Expansion | string>;
  * The expansion is printed from column 0, so its later lines take the form's
  * column; the macro forms inside the replaced form go and the expansion's come in.
  */
-export function stepIn(outer: Expansion, start: number, inner: Expansion): Expansion {
-  const end = listEnd(outer.text, start) ?? start;
+export function stepIn(outer: Expansion, start: number, inner: Expansion, syntax: Syntax = COMMON_LISP): Expansion {
+  const end = listEnd(syntax, outer.text, start) ?? start;
   const column = start - (outer.text.lastIndexOf("\n", start - 1) + 1);
   const pad = " ".repeat(column);
   const text = inner.text.replace(/\n/g, `\n${pad}`);
@@ -30,9 +31,11 @@ export function stepIn(outer: Expansion, start: number, inner: Expansion): Expan
 }
 
 const SYMBOL_END = /[\s()'"`,]/;
+const SYMBOL_END_BRACKETS = /[\s()[\]'"`,]/;
 
 /** The expansion's DOM, with each macro form's operator clickable. */
-export function macrostepView(first: Expansion, expand: Expand): HTMLElement {
+export function macrostepView(first: Expansion, expand: Expand, syntax: Syntax = COMMON_LISP): HTMLElement {
+  const symbolEnd = syntax.squareBrackets ? SYMBOL_END_BRACKETS : SYMBOL_END;
   const root = document.createElement("div");
   root.className = "cm-inline cm-inline-expansion cm-macrostep";
   let current = first;
@@ -62,7 +65,7 @@ export function macrostepView(first: Expansion, expand: Expand): HTMLElement {
     for (const m of [...current.macros].sort((a, b) => a.start - b.start)) {
       const from = m.start + 1;
       let to = from;
-      while (to < current.text.length && !SYMBOL_END.test(current.text[to])) to++;
+      while (to < current.text.length && !symbolEnd.test(current.text[to])) to++;
       if (from < at || to === from) continue;
       body.append(current.text.slice(at, from));
       const op = document.createElement("span");
@@ -70,14 +73,14 @@ export function macrostepView(first: Expansion, expand: Expand): HTMLElement {
       op.title = `Expand ${m.name}`;
       op.textContent = current.text.slice(from, to);
       op.onclick = async () => {
-        const end = listEnd(current.text, m.start);
+        const end = listEnd(syntax, current.text, m.start);
         if (end === undefined) return;
         const r = await expand(current.text.slice(m.start, end));
         if (typeof r === "string") {
           message = r;
         } else {
           past.push(current);
-          current = stepIn(current, m.start, r);
+          current = stepIn(current, m.start, r, syntax);
           message = "";
         }
         render();

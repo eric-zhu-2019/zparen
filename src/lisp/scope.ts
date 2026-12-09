@@ -2,6 +2,7 @@
 // DESTRUCTURING-BIND, DO, DOLIST, LOOP and the like. This is what Vim's gd
 // means, and code being written is often not loaded, so it is read from text.
 
+import type { Syntax } from "./syntax";
 import { forms, type Node, parse, pathAt } from "./tree";
 
 const name = (text: string, n: Node | undefined) => (n && n.kind === "atom" ? text.slice(n.start, n.to).toLowerCase() : null);
@@ -198,18 +199,18 @@ export function bindersIn(text: string, node: Node): { node: Node; fn: boolean }
  * Where the symbol at `pos` is bound locally, as the start of the binding
  * symbol, or null when no enclosing form binds it. The innermost binding wins.
  */
-export function localBinding(text: string, pos: number): number | null {
-  return resolve(text, pathAt(parse(text), pos))?.binder.node.start ?? null;
+export function localBinding(syntax: Syntax, text: string, pos: number): number | null {
+  return resolve(text, pathAt(parse(syntax, text), pos))?.binder.node.start ?? null;
 }
 
 /**
  * The local variables and functions in scope at `pos`, innermost first, for
  * completion. The name being typed at `pos` is not one of them.
  */
-export function localsAt(text: string, pos: number): { name: string; fn: boolean }[] {
+export function localsAt(syntax: Syntax, text: string, pos: number): { name: string; fn: boolean }[] {
   const out: { name: string; fn: boolean }[] = [];
   const seen = new Set<string>();
-  for (const list of pathAt(parse(text), pos).reverse()) {
+  for (const list of pathAt(parse(syntax, text), pos).reverse()) {
     if (list.kind !== "list") continue;
     for (const b of binders(text, list)) {
       const n = name(text, b.node);

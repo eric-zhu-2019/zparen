@@ -2,6 +2,7 @@ import { indentSelection, insertNewlineAndIndent } from "@codemirror/commands";
 import { EditorSelection, EditorState, type Transaction } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { type IndentSpecs, indentColumn, lispIndentation, reindentForm, reindentRange } from "./indent";
+import { COMMON_LISP } from "../lisp/syntax";
 
 const stateOf = (doc: string, specs: IndentSpecs = {}, cursor = 0) =>
   EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: lispIndentation(() => specs) });
@@ -144,17 +145,17 @@ t)`;
 describe("indentColumn", () => {
   it("indents a line inside an unfinished form", () => {
     const text = "(defun foo (x)\n  (let ((y x))\n";
-    expect(indentColumn(text, text.indexOf("  (let"), {})).toBe(2);
-    expect(indentColumn(text, text.length, {})).toBe(4);
+    expect(indentColumn(COMMON_LISP, text, text.indexOf("  (let"), {})).toBe(2);
+    expect(indentColumn(COMMON_LISP, text, text.length, {})).toBe(4);
   });
 
   it("keeps the current indentation inside a string", () => {
     const text = '(f "a\n     b")';
-    expect(indentColumn(text, text.indexOf("     b"), {})).toBe(5);
+    expect(indentColumn(COMMON_LISP, text, text.indexOf("     b"), {})).toBe(5);
   });
 
   it("puts top-level lines at column 0", () => {
-    expect(indentColumn("  (foo)", 0, {})).toBe(0);
+    expect(indentColumn(COMMON_LISP, "  (foo)", 0, {})).toBe(0);
   });
 });
 

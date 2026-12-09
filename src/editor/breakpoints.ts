@@ -4,6 +4,7 @@
 import { RangeSet, RangeValue, StateEffect, StateField, type EditorState } from "@codemirror/state";
 import { type EditorView, GutterMarker, gutter } from "@codemirror/view";
 import { breakpointForm } from "../lisp/tree";
+import { syntaxOf } from "./syntax";
 
 export type Breakpoint = { from: number; to: number };
 
@@ -35,7 +36,7 @@ export const breakpoints = StateField.define<RangeSet<Form>>({
             return !on;
           },
         });
-        const target = removed ? null : breakpointForm(tr.state.doc.toString(), line.from, line.to);
+        const target = removed ? null : breakpointForm(syntaxOf(tr.state), tr.state.doc.toString(), line.from, line.to);
         if (target) set = set.update({ add: [form.range(target.from, target.to)] });
       }
     }

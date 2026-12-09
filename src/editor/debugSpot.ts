@@ -4,6 +4,8 @@
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { isSymbolChar, listEnd, symbolAt, topLevelForms } from "../lisp/forms";
+import type { Syntax } from "../lisp/syntax";
+import { syntaxOf } from "./syntax";
 
 export type DebugValue = { name: string; value: string };
 
@@ -38,8 +40,8 @@ class ValueWidget extends WidgetType {
  * top-level form around `at`, which for a function is its lambda list.
  * Compiler temporaries such as #:G2 have no name in the code.
  */
-export function valuePlaces(text: string, at: number, values: DebugValue[]): { pos: number; value: DebugValue }[] {
-  const around = topLevelForms(text).find((r) => r.from <= at && at <= r.to);
+export function valuePlaces(syntax: Syntax, text: string, at: number, values: DebugValue[]): { pos: number; value: DebugValue }[] {
+  const around = topLevelForms(syntax, text).find((r) => r.from <= at && at <= r.to);
   if (!around) return [];
   const bare = (name: string) => name.replace(/^[^:]+::?/, "").toLowerCase();
   const wanted = new Map(values.filter((v) => !v.name.startsWith("#:")).map((v) => [bare(v.name), v]));
@@ -62,9 +64,9 @@ export function valuePlaces(text: string, at: number, values: DebugValue[]): { p
     }
     if (ch === '"') inString = true;
     else if (ch === ";") inComment = true;
-    else if (isSymbolChar(ch) && (i === 0 || !isSymbolChar(text[i - 1]))) {
+    else if (isSymbolChar(ch, syntax) && (i === 0 || !isSymbolChar(text[i - 1], syntax))) {
       let end = i;
-      while (end < around.to && isSymbolChar(text[end])) end++;
+      while (end < around.to && isSymbolChar(text[end], syntax)) end++;
       const value = wanted.get(text.slice(i, end).toLowerCase());
       if (value) {
         places.push({ pos: end, value });
@@ -87,8 +89,9 @@ export const debugSpot = StateField.define<DecorationSet>({
       if (e.value === null) return Decoration.none;
       const text = tr.state.doc.toString();
       const from = Math.min(e.value.offset, text.length);
-      const to = text[from] === "(" ? (listEnd(text, from) ?? from + 1) : (symbolAt(text, from)?.to ?? from);
-      const widgets = valuePlaces(text, from, e.value.values).map((p) =>
+      const syntax = syntaxOf(tr.state);
+      const to = text[from] === "(" ? (listEnd(syntax, text, from) ?? from + 1) : (symbolAt(syntax, text, from)?.to ?? from);
+      const widgets = valuePlaces(syntax, text, from, e.value.values).map((p) =>
         Decoration.widget({ widget: new ValueWidget(p.value.name, p.value.value), side: 1 }).range(p.pos),
       );
       marks = Decoration.set([line.range(tr.state.doc.lineAt(from).from), ...(to > from ? [form.range(from, to)] : []), ...widgets], true);

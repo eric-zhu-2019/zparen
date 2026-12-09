@@ -7,7 +7,7 @@ import { set } from "./store";
 vi.mock("./actions");
 
 const system = (name: string) => ({ name }) as SystemInfo;
-const project = { root: "/p", name: "p", managers: [] };
+const project = { root: "/p", name: "p", language: "common-lisp" as const, managers: [] };
 
 describe("⌘U", () => {
   beforeEach(() => {
