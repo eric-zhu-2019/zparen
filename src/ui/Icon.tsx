@@ -30,6 +30,7 @@ const paths: Record<string, string> = {
   float: "M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3.5a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5h3.5",
   dock: "M2.5 3.5h11v9h-11zM9.5 3.5v9",
   sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
+  tree: "M3.5 3h4M3.5 3v10M3.5 8h4M3.5 13h4M9.5 3h3M9.5 8h3M9.5 13h3",
 };
 
 export function Icon({ name, size = 14 }: { name: keyof typeof paths | string; size?: number }) {

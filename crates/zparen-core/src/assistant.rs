@@ -2,6 +2,7 @@ use crate::agent::{self, Agent};
 use crate::sexp::Sexp;
 use crate::swank::{SENT, Thread};
 use crate::tools;
+use crate::project::ProjectLanguage;
 use crate::workbench::Workbench;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -481,7 +482,8 @@ impl Assistant {
         let id = turn.clone();
         let task = tokio::spawn(SENT.scope(Arc::clone(&sent), async move {
             emit(AssistantEvent::TurnStarted);
-            let stop_reason = match me.turn(&wb, &id, user_message(&text, context.as_ref()), &emit).await {
+            let language = wb.status().await.project.map(|p| p.language);
+            let stop_reason = match me.turn(&wb, &id, user_message(&text, context.as_ref(), language), &emit).await {
                 Ok(reason) => reason,
                 Err(message) => {
                     emit(AssistantEvent::Error { message });
@@ -1106,8 +1108,33 @@ impl ChatReply {
     }
 }
 
-fn user_message(text: &str, context: Option<&EditorContext>) -> Value {
+/// What the system prompt, written for Common Lisp, does not say about a Scheme project, and the fence its code goes in.
+fn scheme_note(language: Option<ProjectLanguage>) -> (Option<&'static str>, &'static str) {
+    match language {
+        Some(ProjectLanguage::Racket) => (
+            Some(
+                "This project is Racket, not Common Lisp. The image is a Racket process, so write Racket code, in ```racket blocks. \
+A tool's package is a module's file path, and evaluating in a module loads it. load_system, who_calls and list_packages do not apply.",
+            ),
+            "racket",
+        ),
+        Some(ProjectLanguage::Chez) => (
+            Some(
+                "This project is Chez Scheme, not Common Lisp. The image is a Chez Scheme process, so write Chez Scheme code, in ```scheme blocks. \
+Tools take no package. load_system, run_tests, who_calls and list_packages do not apply.",
+            ),
+            "scheme",
+        ),
+        _ => (None, "lisp"),
+    }
+}
+
+fn user_message(text: &str, context: Option<&EditorContext>, language: Option<ProjectLanguage>) -> Value {
     let mut content = Vec::new();
+    let (note, fence) = scheme_note(language);
+    if let Some(note) = note {
+        content.push(json!({ "type": "text", "text": note }));
+    }
     if let Some(c) = context {
         let mut note = String::from("Editor context:");
         if let Some(f) = &c.file {
@@ -1118,7 +1145,7 @@ fn user_message(text: &str, context: Option<&EditorContext>) -> Value {
         }
         if let Some(form) = &c.form {
             let label = c.form_label.as_deref().unwrap_or("Form at the cursor");
-            note.push_str(&format!("\n{label}:\n```lisp\n{form}\n```"));
+            note.push_str(&format!("\n{label}:\n```{fence}\n{form}\n```"));
         }
         content.push(json!({ "type": "text", "text": note }));
     }
@@ -1308,12 +1335,22 @@ mod tests {
     fn names_the_code_sent_with_a_message() {
         let note = |label: Option<&str>| {
             let c = EditorContext { file: None, package: Some("CL-USER".into()), form: Some("42".into()), form_label: label.map(Into::into) };
-            user_message("Explain", Some(&c))["content"][0]["text"].as_str().unwrap().to_string()
+            user_message("Explain", Some(&c), None)["content"][0]["text"].as_str().unwrap().to_string()
         };
         assert_eq!(note(None), "Editor context:\nPackage: CL-USER\nForm at the cursor:\n```lisp\n42\n```");
         assert!(note(Some("A REPL result")).contains("\nA REPL result:\n```lisp\n42"));
         let old: EditorContext = serde_json::from_str(r#"{"file":null,"package":null,"form":"x"}"#).unwrap();
         assert_eq!(old.form_label, None, "a context without the label still reads");
+    }
+
+    #[test]
+    fn a_scheme_project_says_its_language_and_fences_its_code() {
+        let c = EditorContext { file: None, package: None, form: Some("(car 5)".into()), form_label: None };
+        let m = user_message("Fix it", Some(&c), Some(ProjectLanguage::Racket));
+        assert!(m["content"][0]["text"].as_str().unwrap().starts_with("This project is Racket, not Common Lisp."));
+        assert!(m["content"][1]["text"].as_str().unwrap().contains("```racket\n(car 5)\n```"));
+        let m = user_message("Fix it", None, Some(ProjectLanguage::CommonLisp));
+        assert_eq!(m["content"].as_array().unwrap().len(), 1, "a Common Lisp message is as before");
     }
 
     #[test]
@@ -1362,7 +1399,7 @@ mod tests {
     #[test]
     fn the_history_becomes_chat_messages_with_tool_calls_and_results() {
         let history = vec![
-            user_message("What is (+ 1 2)?", None),
+            user_message("What is (+ 1 2)?", None, None),
             json!({"role":"assistant","content":[
                 {"type":"thinking","thinking":"hmm","signature":"s"},
                 {"type":"text","text":"Let me check."},

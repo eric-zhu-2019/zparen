@@ -27,6 +27,7 @@ import { bufferPackage, compileFile, lispCompletions, updateArglist, viewPath } 
 import { docTips, lispHover } from "./hover";
 import { lispIndentation } from "./indent";
 import { dimParenTrails } from "./parenTrail";
+import { showLambda } from "./lambda";
 import { lispIndentGuides } from "./indentGuides";
 import { semanticHeads } from "./semantic";
 import { inlineResults } from "./inline";
@@ -175,6 +176,7 @@ export function editorExtensions(opts: {
     lisp(),
     semanticHeads,
     dimParenTrails,
+    showLambda,
     lispIndentGuides,
     lispIndentation(() => useStore.getState().indentSpecs),
     structureCompartment.of(opts.structure),

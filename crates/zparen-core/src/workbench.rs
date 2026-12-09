@@ -8,7 +8,7 @@ use crate::session::{use_macos_ca_bundle, Runtime, Session, SessionConfig};
 use crate::sexp::Sexp;
 use crate::swank::{Debugger, Event, Thread};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -106,6 +106,17 @@ pub enum Request {
     /// Finds a Common Lisp symbol's page in the local HyperSpec.
     #[serde(rename_all = "camelCase")]
     Hyperspec { symbol: String },
+    /// Finds a Racket or Chez Scheme name's pages in its manuals, online. In
+    /// Racket, `package` is the module the name is read in.
+    #[serde(rename_all = "camelCase")]
+    ManualPages { symbol: String, package: String },
+    /// Searches the Racket package catalog or the Akku index, as the project uses.
+    #[serde(rename_all = "camelCase")]
+    FindPackages { query: String },
+    /// The project's Racket or Akku packages, each with the packages it depends on.
+    DependencyTree,
+    /// The catalogs raco pkg installs from, in order; empty outside a Racket project.
+    PackageCatalogs,
     LispOptions,
     /// The project's startup image, if it has one.
     Image,
@@ -195,6 +206,17 @@ pub enum Response {
     /// panel calls the spec: "HyperSpec" or "Community Spec".
     #[serde(rename_all = "camelCase")]
     Hyperspec { installed: bool, page: Option<String>, name: Option<String> },
+    /// The pages, best first; none when the manual cannot be reached.
+    #[serde(rename_all = "camelCase")]
+    ManualPages { pages: Option<Vec<crate::manuals::ManualPage>> },
+    /// None when the catalog cannot be reached.
+    #[serde(rename_all = "camelCase")]
+    CatalogPackages { items: Option<Vec<crate::catalogs::CatalogPackage>> },
+    /// None when the Akku index cannot be reached.
+    #[serde(rename_all = "camelCase")]
+    DependencyTree { roots: Option<Vec<crate::catalogs::DepNode>> },
+    #[serde(rename_all = "camelCase")]
+    PackageCatalogs { catalogs: Vec<String> },
     /// The saved options, and the sbcl they find, if any.
     #[serde(rename_all = "camelCase")]
     /// The options and each program found with them, none when it is not there.
@@ -301,6 +323,10 @@ pub struct Dependency {
     /// Downloaded where the source keeps it.
     pub installed: bool,
     pub loaded: bool,
+    /// The version installed, from the package itself; empty when unknown.
+    pub installed_version: String,
+    /// Why the installed package cannot be used, such as files compiled for another Racket; empty when nothing is known to be wrong.
+    pub problem: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS, PartialEq)]
@@ -925,6 +951,70 @@ impl Workbench {
                 let found = crate::docs::lookup(&symbol).await;
                 Ok(Response::Hyperspec { installed: found.installed, page: found.page, name: found.name.map(String::from) })
             }
+            Request::ManualPages { symbol, package } => {
+                let pages = match self.project().await?.language {
+                    ProjectLanguage::Racket => {
+                        let form = Sexp::list([Sexp::sym("zparen::doc-modules"), Sexp::str(&symbol)]);
+                        let modules = match self.session().await {
+                            Ok(s) => s.conn.rex(form, &package, Thread::T).await.map(|v| v.items().iter().filter_map(|m| m.as_str().map(String::from)).collect()).unwrap_or_default(),
+                            Err(_) => Vec::new(),
+                        };
+                        crate::manuals::racket(&symbol, &modules).await
+                    }
+                    ProjectLanguage::Chez => crate::manuals::chez(&symbol).await,
+                    ProjectLanguage::CommonLisp => return Err("Common Lisp's pages come from the HyperSpec".into()),
+                };
+                Ok(Response::ManualPages { pages })
+            }
+            Request::FindPackages { query } => {
+                let p = self.project().await?;
+                let catalog = if p.managers.contains(&DepManager::Raco) {
+                    crate::catalogs::racket().await
+                } else if p.managers.contains(&DepManager::Akku) {
+                    crate::catalogs::akku().await
+                } else {
+                    return Err("only a Racket package or an Akku project has a package catalog".into());
+                };
+                Ok(Response::CatalogPackages { items: catalog.map(|c| crate::catalogs::search(&c, &query)) })
+            }
+            Request::DependencyTree => {
+                let p = self.project().await?;
+                let Response::Dependencies { deps } = Box::pin(self.handle(Request::Dependencies { names: vec![] })).await? else {
+                    return Err("no dependencies".into());
+                };
+                let roots: Vec<String> = deps.iter().map(|d| d.name.clone()).collect();
+                if p.managers.contains(&DepManager::Raco) {
+                    // The packages each installed package depends on, from its own info.rkt.
+                    let v = self.call(Sexp::list([Sexp::sym("zparen::installed-deps")])).await?;
+                    let edges: HashMap<String, Vec<String>> = v
+                        .items()
+                        .iter()
+                        .filter_map(|e| {
+                            let (name, deps) = e.items().split_first()?;
+                            Some((name.as_str()?.to_string(), deps.iter().filter_map(|d| d.as_str().map(String::from)).collect()))
+                        })
+                        .collect();
+                    let listed: HashSet<&str> = deps.iter().filter(|d| d.installed).map(|d| d.name.as_str()).collect();
+                    let installed = |n: &str| edges.contains_key(n) || listed.contains(n);
+                    let tree = crate::catalogs::tree(&roots, &|n| edges.get(n).cloned().unwrap_or_default(), &installed);
+                    return Ok(Response::DependencyTree { roots: Some(tree) });
+                }
+                // Akku: the index names what each package's latest version depends on, and Akku.lock what is installed.
+                let Some(index) = crate::catalogs::akku().await else { return Ok(Response::DependencyTree { roots: None }) };
+                let lock = std::fs::read_to_string(Path::new(&p.root).join("Akku.lock")).unwrap_or_default();
+                let lib = Path::new(&p.root).join(".akku/lib").is_dir();
+                let installed = |n: &str| lib && lock.contains(&if n.starts_with('(') { n.to_string() } else { format!("\"{n}\"") });
+                let tree = crate::catalogs::tree(&roots, &|n| index.get(n).map(|c| c.depends.clone()).unwrap_or_default(), &installed);
+                Ok(Response::DependencyTree { roots: Some(tree) })
+            }
+            Request::PackageCatalogs => {
+                let p = self.project().await?;
+                if !p.managers.contains(&DepManager::Raco) {
+                    return Ok(Response::PackageCatalogs { catalogs: Vec::new() });
+                }
+                let v = self.call(Sexp::list([Sexp::sym("zparen::package-catalogs")])).await?;
+                Ok(Response::PackageCatalogs { catalogs: v.items().iter().filter_map(|c| c.as_str().map(String::from)).collect() })
+            }
             Request::ListDir { path } => Ok(Response::Dir { entries: list_dir(Path::new(&path))? }),
             Request::ReadFile { path } => {
                 Ok(Response::File { content: std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))? })
@@ -1096,6 +1186,8 @@ fn parse_dependency(v: &Sexp) -> Dependency {
         },
         installed: flag("installed"),
         loaded: flag("loaded"),
+        installed_version: text("installed-version"),
+        problem: text("problem"),
     }
 }
 

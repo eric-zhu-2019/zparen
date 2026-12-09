@@ -78,10 +78,17 @@ async fn racket_answers_each_request_of_the_swank_subset() {
 
     run(c, Op::LoadFile { path: main.clone() }).await;
     let mut printed = String::new();
-    while let Ok(Ok(Event::Output { text, .. })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
-        printed.push_str(&text);
+    let mut package = None;
+    while let Ok(Ok(e)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        match e {
+            Event::Output { text, .. } => printed.push_str(&text),
+            Event::NewPackage { name, .. } => package = Some(name),
+            _ => {}
+        }
     }
     assert_eq!(printed, "Hello, world!\n", "loading a module runs its main submodule");
+    let main_path = std::fs::canonicalize(&main).unwrap();
+    assert_eq!(package.map(|p| std::fs::canonicalize(p).unwrap()), Some(main_path), "the REPL's package is the module it is in");
     run(c, repl("(secret 21)")).await;
     let mut printed = Vec::new();
     while let Ok(Ok(Event::Output { text, target })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
@@ -405,4 +412,87 @@ async fn racket_steps_into_macros_one_at_a_time() {
     run(c, Op::LoadFile { path: module.clone() }).await;
     let Reply::Expansion { text, .. } = run(c, step("(swap! p q)", &module)).await else { panic!() };
     assert_eq!(text, "(let ((t p)) (set! p q) (set! q t))", "the module's private macro steps in its namespace");
+}
+
+#[tokio::test]
+async fn a_submodule_form_from_a_file_runs_its_body_in_the_module() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = &s.conn;
+    let root = std::env::temp_dir().join(format!("zparen-racket-sub-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("main.rkt"), "#lang racket/base\n(provide greet)\n(define (greet n) (string-append \"Hello, \" n \"!\"))\n").unwrap();
+    let test = root.join("tests/main-test.rkt");
+    std::fs::write(&test, "#lang racket/base\n(define (helper) 7)\n(module+ main\n  (require \"../main.rkt\")\n  (greet \"Racket\"))\n").unwrap();
+    let in_test = |form: &str| Op::Eval { form: form.into(), package: test.display().to_string() };
+
+    assert_eq!(
+        run(c, in_test("(module+ main\n  (require \"../main.rkt\")\n  (greet \"Racket\"))")).await,
+        value("\"Hello, Racket!\""),
+        "module+ runs its body, and its relative require reads from the module's folder"
+    );
+    assert_eq!(run(c, in_test("(module+ test (* (helper) 6))")).await, value("42"), "the body sees the enclosing module's definitions");
+    assert_eq!(run(c, in_test("(module* sub #f (helper))")).await, value("7"));
+    assert_eq!(run(c, in_test("(require \"../main.rkt\") (greet \"again\")")).await, value("\"Hello, again!\""), "a relative require outside a submodule too");
+
+    if run(c, eval("(with-handlers ([void (lambda (_) #f)]) (dynamic-require 'rackunit #f) #t)")).await != value("#t") {
+        eprintln!("skipped the failing check: rackunit is not installed");
+        return;
+    }
+    let mut events = c.subscribe();
+    run(c, in_test("(module+ test\n  (require rackunit)\n  (check-equal? (greet \"Racket\") \"Hello, Racket\"))")).await;
+    let mut printed = String::new();
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        if let Event::Output { text, .. } = event {
+            printed.push_str(&text);
+        }
+    }
+    assert!(printed.contains("FAILURE") && printed.contains("\"Hello, Racket\""), "a failed check prints in the REPL: {printed:?}");
+}
+
+#[tokio::test]
+async fn racket_lists_the_languages_a_lang_line_can_name() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let started = Instant::now();
+    let Reply::Names { items } = run(&s.conn, Op::ListLanguages).await else { panic!("a list of names") };
+    println!("{} languages in {:?}", items.len(), started.elapsed());
+    for lang in ["racket", "racket/base", "info", "s-exp"] {
+        assert!(items.iter().any(|l| l == lang), "{lang} is a language: {items:?}");
+    }
+    assert!(!items.iter().any(|l| l.contains("private") || l == "syntax/readerr"), "only modules with a reader submodule: {items:?}");
+    let mut sorted = items.clone();
+    sorted.sort();
+    assert_eq!(items, sorted);
+}
+
+#[tokio::test]
+async fn the_docs_find_where_a_name_comes_from_and_apropos_finds_names() {
+    let Some(cfg) = config() else { return };
+    let s = Session::start(&cfg).await.expect("racket starts");
+    let c = s.conn.clone();
+    let root = project("docmodules");
+    std::fs::write(root.join("main.rkt"), "#lang racket/base\n(require racket/list)\n(define (greet who) (first (list who)))\n").unwrap();
+    run(&c, Op::LoadFile { path: main_rkt(&root) }).await;
+    let modules = |name: &'static str| {
+        let c = c.clone();
+        let package = main_rkt(&root);
+        async move {
+            let form = zparen_core::sexp::Sexp::list([zparen_core::sexp::Sexp::sym("zparen::doc-modules"), zparen_core::sexp::Sexp::str(name)]);
+            let v = c.rex(form, &package, zparen_core::swank::Thread::T).await.unwrap();
+            v.items().iter().filter_map(|m| m.as_str().map(String::from)).collect::<Vec<_>>()
+        }
+    };
+    let map = modules("map").await;
+    assert_eq!(&map[..2], ["lib", "racket/base"], "map is imported from racket/base: {map:?}");
+    assert!(map[2..].iter().all(|m| m.starts_with("racket/")), "then the module that defines it: {map:?}");
+    assert_eq!(modules("first").await[..2], ["lib", "racket/list"]);
+    assert_eq!(modules("greet").await, ["local"], "the project's own definition has no manual page");
+    assert!(modules("no-such-name").await.is_empty());
+
+    let Reply::Symbols { items } = run(&c, Op::Apropos { query: "string-app".into(), package: None }).await else { panic!() };
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    assert!(names.contains(&"string-append"), "{names:?}");
+    assert_eq!(items.iter().find(|i| i.name == "string-append").unwrap().kinds, ["function"]);
+    s.stop().await;
 }

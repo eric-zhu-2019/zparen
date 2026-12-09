@@ -44,7 +44,8 @@ Open a folder with **Open Project…** (⌘O), or create one with **New Project*
 (⇧⌘N). A new project has an ASDF system, a test system and a build target,
 and its language is Common Lisp or Coalton. [Projects](projects.md) explains
 the choices. New Project also creates Chez Scheme and Racket projects, which
-need Chez Scheme or Racket installed. See [Chez Scheme and Racket](scheme.md).
+need Chez Scheme or Racket installed. See
+[Your first Racket project](scheme.md#your-first-racket-project).
 
 ## The first keys to learn
 

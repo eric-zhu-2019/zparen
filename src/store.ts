@@ -281,6 +281,18 @@ export const lispVersionLabel = (version: string) => (/^\d/.test(version) ? `SBC
 export const hasFeature = (feature: Feature, s: Pick<State, "status"> = get()) =>
   projectLanguage(s).features.has(feature) || (feature === "dependencies" && !!s.status.project?.managers.some((m) => m.kind === "raco" || m.kind === "akku"));
 
+/**
+ * The name the REPL prompt shows for PKG. Common Lisp shows the package. Racket's
+ * package is the full path of the module the REPL is in, shown from the project.
+ * Other languages show the language.
+ */
+export function promptName(pkg: string, s: Pick<State, "status"> = get()) {
+  if (hasFeature("packages", s)) return pkg === "COMMON-LISP-USER" ? "CL-USER" : pkg;
+  if (!pkg.startsWith("/")) return projectLanguage(s).id;
+  const root = s.status.project?.root.replace(/\/$/, "");
+  return root && pkg.startsWith(`${root}/`) ? pkg.slice(root.length + 1) : pkg;
+}
+
 // Whatever opens a view in the right panel, the view gets a tab.
 useStore.subscribe((s) => {
   if (s.right && !s.rightOpened.includes(s.right)) set({ rightOpened: [...s.rightOpened, s.right] });

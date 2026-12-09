@@ -1,7 +1,9 @@
 pub mod agent;
 pub mod assistant;
+pub mod catalogs;
 pub mod course;
 pub mod docs;
+pub mod manuals;
 pub mod novaspec;
 pub mod files;
 pub mod git;

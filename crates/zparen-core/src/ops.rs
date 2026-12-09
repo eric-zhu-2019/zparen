@@ -38,6 +38,8 @@ pub enum Op {
     #[serde(rename_all = "camelCase")]
     Macroexpand { form: String, package: String, all: bool },
     ListPackages,
+    /// The languages a Racket `#lang` line can name.
+    ListLanguages,
     #[serde(rename_all = "camelCase")]
     SetPackage { name: String },
     Interrupt,
@@ -585,6 +587,7 @@ impl Op {
                 (rpc(f, [s(form)]), t)
             }
             ListPackages => (rpc("swank:list-all-package-names", [Sexp::t()]), t),
+            ListLanguages => (rpc("zparen::languages", []), t),
             SetPackage { name } => (rpc("swank:set-package", [s(name)]), Thread::Repl),
             Interrupt => (Sexp::Nil, Thread::Repl),
             ListThreads => (rpc("swank:list-threads", []), t),
@@ -775,7 +778,7 @@ impl Op {
                     .collect(),
             },
             ClassifySymbols { .. } => Reply::Names { items: v.items().iter().map(|n| n.as_str().unwrap_or_default().to_string()).collect() },
-            ListPackages => Reply::Names {
+            ListPackages | ListLanguages => Reply::Names {
                 items: {
                     let mut names: Vec<String> = v.items().iter().filter_map(|n| n.as_str().map(String::from)).collect();
                     names.sort();

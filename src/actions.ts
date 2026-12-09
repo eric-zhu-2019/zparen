@@ -22,6 +22,9 @@ import { useSettings } from "./settings";
 import { languageOf } from "./language";
 import type { SystemInfo } from "./protocol/SystemInfo";
 import { addDependency as addDep, removeDependency as removeDep } from "./lisp/asd";
+import { type AkkuList, type RacketList, addAkkuPackage, addRacketPackage, removeAkkuPackage, removeRacketPackage } from "./lisp/manifest";
+import type { CatalogPackage } from "./protocol/CatalogPackage";
+import type { DepNode } from "./protocol/DepNode";
 import { definitionOf, definitions } from "./lisp/tree";
 import { packageAt, topLevelForms } from "./lisp/forms";
 import { COMMON_LISP, type Syntax } from "./lisp/syntax";
@@ -534,6 +537,60 @@ export function autoImageFinished(ok: boolean) {
 
 export function filesChangedForImage() {
   autoFailed = false;
+}
+
+/** The file that lists a Racket package's or an Akku project's packages, and whether it is Racket's. */
+function manifestFile() {
+  const project = get().status.project;
+  if (!project) return null;
+  const racket = project.managers.some((m) => m.kind === "raco");
+  return { path: `${project.root.replace(/\/$/, "")}/${racket ? "info.rkt" : "Akku.manifest"}`, racket };
+}
+
+/** The Racket catalog's or the Akku index's packages that match `query`; null when it cannot be reached. */
+export async function findPackages(query: string): Promise<CatalogPackage[] | null> {
+  const r = await request({ type: "findPackages", query });
+  return r.type === "catalogPackages" ? r.items : null;
+}
+
+/** Adds a package to info.rkt or Akku.manifest, then installs the packages that are missing. */
+export async function addPackage(pkg: CatalogPackage, list: RacketList | AkkuList) {
+  const file = manifestFile();
+  const text = file && (await readText(file.path));
+  if (!file || text === null) return;
+  const next = file.racket
+    ? addRacketPackage(text, pkg.name, list as RacketList)
+    : addAkkuPackage(text, pkg.name, pkg.version ? `^${pkg.version}` : "*", list as AkkuList);
+  if (next === null) {
+    appendTranscript({ kind: "notice", tone: "error", text: "Akku.manifest has no akku-package form ZParen can edit." });
+    return;
+  }
+  if (next !== text) await writeText(file.path, next);
+  await refreshSystems();
+  if (get().deps.some((d) => !d.installed)) await installDeps();
+  await refreshSystems();
+}
+
+/** Removes a package from info.rkt or Akku.manifest. The package stays installed, for other projects. */
+export async function removePackage(name: string) {
+  const file = manifestFile();
+  const text = file && (await readText(file.path));
+  if (!file || text === null) return;
+  const next = file.racket ? removeRacketPackage(text, name) : removeAkkuPackage(text, name);
+  if (next !== text) await writeText(file.path, next);
+  await refreshSystems();
+}
+
+/** The project's packages and what each depends on; null when the Akku index cannot be reached. */
+export async function dependencyTree(): Promise<DepNode[] | null> {
+  const r = await request({ type: "dependencyTree" });
+  return r.type === "dependencyTree" ? r.roots : null;
+}
+
+/** The catalogs raco pkg installs from, in order; empty outside a Racket project. */
+export async function packageCatalogs(): Promise<string[]> {
+  const r = await request({ type: "packageCatalogs" });
+  return r.type === "packageCatalogs" ? r.catalogs : [];
 }
 
 export async function installDeps() {

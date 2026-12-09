@@ -93,6 +93,13 @@ innermost form around the cursor takes its parenthesis color. To hide them,
 turn off Settings ▸ Parentheses ▸ "Show indent guides under open
 parentheses".
 
+The editor and the REPL show the symbol `lambda` as `λ`. The file keeps
+`lambda`, so it saves, copies and compiles as typed. A `lambda` that the cursor
+touches shows as typed, so you can edit it. Strings, comments and longer names
+such as `lambda-list` do not change. Text after a `λ` on the same line moves
+five columns to the left, so code aligned under it on the next lines can look
+out of line. To turn it off, use Settings ▸ Symbols ▸ "Show lambda as λ".
+
 In Vim, these text objects work after an operator such as `d`, `c` or `y`,
 and in Visual mode:
 

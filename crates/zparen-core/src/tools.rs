@@ -2,7 +2,8 @@
 //! debugger and the request never returns, so a tool that only awaited its
 //! reply would hang on the first mistake.
 
-use crate::ops::{Op, Reply, SourceLocation, XrefKind};
+use crate::ops::{Op, Reply, SourceLocation, TestNode, TestStatus, XrefKind};
+use crate::project::{DepManager, ProjectLanguage};
 use crate::swank::{Connection, Debugger, Event, Thread};
 use crate::workbench::{AppEvent, Request, Response, SessionState, SystemTask, Workbench};
 use serde_json::{Map, Value, json};
@@ -54,7 +55,8 @@ const fn opt(name: &'static str, kind: Kind, description: &'static str) -> Param
 const PACKAGE: Param = opt(
     "package",
     Kind::String,
-    "The package to read and evaluate in, such as \"MY-APP\". The default is COMMON-LISP-USER.",
+    "The package to read and evaluate in, such as \"MY-APP\". The default is COMMON-LISP-USER. \
+In a Racket project, a module's file path, and the default is the REPL's module. Chez Scheme ignores it.",
 );
 
 const TOOLS: &[Tool] = &[
@@ -250,7 +252,29 @@ pub fn call<'a>(
     Box::pin(async move {
         let tool = TOOLS.iter().find(|t| t.name == name).ok_or_else(|| format!("unknown tool {name}"))?;
         let args = Args::parse(tool, args)?;
+        if let Some(why) = common_lisp_only(name, language(wb).await) {
+            return Err(why.into());
+        }
         (tool.run)(wb.clone(), args).await
+    })
+}
+
+async fn language(wb: &Workbench) -> ProjectLanguage {
+    wb.status().await.project.map_or(ProjectLanguage::CommonLisp, |p| p.language)
+}
+
+/// Why a Common Lisp tool has nothing to do in a Racket or Chez Scheme project, and what to use instead.
+fn common_lisp_only(tool: &str, language: ProjectLanguage) -> Option<&'static str> {
+    use ProjectLanguage::*;
+    Some(match (tool, language) {
+        (_, CommonLisp) => return None,
+        ("list_packages", Racket) => "Racket has no packages. To work in a module, pass its file path as package, such as \"/path/to/main.rkt\".",
+        ("list_packages", Chez) => "Chez Scheme has no packages. Every form runs in one environment, so leave out package.",
+        ("who_calls", _) => "who_calls works only in Common Lisp projects. Search the project's files for the name instead.",
+        ("load_system", Racket) => "Racket has no ASDF systems. To load a module, call eval with package set to its file path. To run the tests, call run_tests.",
+        ("load_system", Chez) => "Chez Scheme has no ASDF systems. To load a file, eval (load \"main.ss\").",
+        ("run_tests", Chez) => "ZParen runs no tests in Chez Scheme. To run a test script, eval (load \"tests/run.ss\").",
+        _ => return None,
     })
 }
 
@@ -567,7 +591,10 @@ async fn list_packages(wb: Arc<Workbench>) -> Result<String, String> {
 async fn project_info(wb: Arc<Workbench>) -> Result<String, String> {
     let status = wb.status().await;
     let session = match &status.session {
-        SessionState::Ready { pid, version, .. } => format!("running, SBCL {version}, pid {pid}"),
+        SessionState::Ready { pid, version, .. } => match status.project.as_ref().map(|p| p.language) {
+            Some(ProjectLanguage::Racket | ProjectLanguage::Chez) => format!("running, {version}, pid {pid}"),
+            _ => format!("running, SBCL {version}, pid {pid}"),
+        },
         SessionState::Starting => "starting".into(),
         SessionState::Stopped => "stopped".into(),
         SessionState::Failed { message } => format!("failed: {message}"),
@@ -577,11 +604,35 @@ async fn project_info(wb: Arc<Workbench>) -> Result<String, String> {
         return Ok(format!("No project is open. Lisp session: {session}."));
     };
     let mut s = format!("Project {}\nRoot: {}\nLisp session: {session}\nDependency managers:\n", p.name, p.root);
+    let language = p.language;
+    s.insert_str(s.find("Root:").unwrap_or(0), &format!("Language: {}\n", match language {
+        ProjectLanguage::CommonLisp => "Common Lisp",
+        ProjectLanguage::Racket => "Racket",
+        ProjectLanguage::Chez => "Chez Scheme",
+    }));
     if p.managers.is_empty() {
-        s.push_str("  none (plain ASDF)\n");
+        s.push_str(if language == ProjectLanguage::CommonLisp { "  none (plain ASDF)\n" } else { "  none\n" });
     }
     for m in &p.managers {
         s.push_str(&format!("  {}\n", serde_json::to_string(m).unwrap_or_default()));
+    }
+    if language != ProjectLanguage::CommonLisp {
+        if p.managers.iter().any(|m| matches!(m, DepManager::Raco | DepManager::Akku)) {
+            s.push_str("Packages:\n");
+            match wb.handle(Request::Dependencies { names: vec![] }).await {
+                Ok(Response::Dependencies { deps }) => {
+                    for d in deps {
+                        s.push_str(&format!("  {}{}\n", d.name, if d.installed { "" } else { " [not installed]" }));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => s.push_str(&format!("  could not list packages: {e}\n")),
+            }
+        }
+        if language == ProjectLanguage::Racket {
+            s.push_str("A tool's package is a module's file path. Evaluating in a module loads it first.\n");
+        }
+        return Ok(s);
     }
     s.push_str("Systems:\n");
     match wb.handle(Request::ProjectSystems).await {
@@ -603,6 +654,9 @@ async fn project_info(wb: Arc<Workbench>) -> Result<String, String> {
 }
 
 async fn system_task(wb: Arc<Workbench>, a: Args, kind: SystemTask) -> Result<String, String> {
+    if matches!(kind, SystemTask::Test) && language(&wb).await == ProjectLanguage::Racket {
+        return racket_tests(wb, a).await;
+    }
     let c = conn(&wb).await?;
     let work = wb.clone().system_task(kind, a.str("name"));
     // The load goes on in a task of its own, so it records what it sends where the caller does.
@@ -618,6 +672,29 @@ async fn system_task(wb: Arc<Workbench>, a: Args, kind: SystemTask) -> Result<St
         Outcome::Done(Err(e)) => Err(format!("FAIL: {e}{shown}")),
         Outcome::Debugger(d) => Err(format!("FAIL\n{}", stopped(&d, &output))),
     }
+}
+
+/// Runs the test submodule of each module in a Racket project, as the Tests panel does.
+async fn racket_tests(wb: Arc<Workbench>, a: Args) -> Result<String, String> {
+    let (reply, output) = run_keeping_debugger(&wb, Op::RunTests { system: a.str("name") }).await?;
+    let Reply::Tests(run) = reply else { return Err(format!("FAIL: {reply:?}")) };
+    fn failures(n: &TestNode, path: &str, out: &mut String) {
+        let path = if path.is_empty() { n.name.clone() } else { format!("{path} / {}", n.name) };
+        if n.children.is_empty() && n.status == TestStatus::Failed {
+            out.push_str(&format!("FAILED {path}\n{}\n", n.message.as_deref().unwrap_or("").trim_end()));
+        }
+        for c in &n.children {
+            failures(c, &path, out);
+        }
+    }
+    let mut s = format!("{} passed, {} failed, {} skipped.\n", run.passed, run.failed, run.skipped);
+    for t in &run.tests {
+        failures(t, "", &mut s);
+    }
+    if !output.is_empty() {
+        s.push_str(&format!("\nOutput:\n{}", clip(&output)));
+    }
+    if run.failed > 0 { Err(format!("FAIL\n{s}")) } else { Ok(format!("PASS\n{s}")) }
 }
 
 async fn debugger_state(wb: Arc<Workbench>, a: Args) -> Result<String, String> {

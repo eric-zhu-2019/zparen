@@ -127,6 +127,9 @@ Both are made from the draft ANSI standard. To always see the HyperSpec, set
 HyperSpec from Quicklisp, or offers to install one. Hover a symbol to see its documentation, or its argument list when
 it has none. In Vim, `K` shows a symbol's documentation in a popup.
 
+In a Chez Scheme or Racket project, the panel shows their manuals. See
+[Chez Scheme and Racket](scheme.md#documentation).
+
 ## Sessions
 
 A project's next session loads the systems its last one loaded. Assistant

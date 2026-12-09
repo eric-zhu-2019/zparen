@@ -6179,6 +6179,7 @@ name = "zparen-core"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "flate2",
  "futures",
  "grep-matcher",
  "grep-regex",

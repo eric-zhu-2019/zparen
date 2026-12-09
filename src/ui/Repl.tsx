@@ -10,6 +10,7 @@ import { lispCompletions, updateArglist } from "../editor/commands";
 import { docTips } from "../editor/hover";
 import { lispIndentation } from "../editor/indent";
 import { dimParenTrails } from "../editor/parenTrail";
+import { showLambda } from "../editor/lambda";
 import { semanticHeads } from "../editor/semantic";
 import { lisp } from "../editor/lisp";
 import { editorSyntax } from "../editor/syntax";
@@ -245,6 +246,7 @@ function ReplBuffer({ source, onSearch }: { source: Source; onSearch: () => void
           lisp(),
           semanticHeads,
           dimParenTrails,
+          showLambda,
           lispIndentation(() => useStore.getState().indentSpecs),
           EditorView.lineWrapping,
           // A drawn cursor, styled to be seen; the native caret is thin and pale.

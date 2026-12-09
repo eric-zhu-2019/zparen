@@ -4,7 +4,7 @@ import { openExternal, pickFile, pickFolder, recentProjects } from "../platform"
 import type { NewDeps } from "../protocol/NewDeps";
 import type { NewLanguage } from "../protocol/NewLanguage";
 import { toggleSidebar, useSettings } from "../settings";
-import { hasFeature, projectLanguage, set, useStore } from "../store";
+import { hasFeature, projectLanguage, promptName, set, useStore } from "../store";
 import { Icon } from "./Icon";
 import { createCourse, findCourse, openCourse } from "../learn/learn";
 import { shortcut } from "../keys";
@@ -60,7 +60,7 @@ export function TitleBar() {
       <span className="spacer" data-tauri-drag-region />
       {state === "ready" && !hasPackages && (
         <span className="prompt-name" title="The REPL's prompt">
-          {projectLanguage({ status }).id}
+          {promptName(pkg, { status })}
         </span>
       )}
       {state === "ready" && hasPackages && (

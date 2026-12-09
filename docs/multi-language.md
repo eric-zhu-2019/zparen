@@ -627,6 +627,9 @@ The Scheme servers read and write Swank messages, a 6-digit hex byte length foll
 | `swank:invoke-nth-restart-for-emacs` | `InvokeRestart` | Abort only | Abort only |
 | `zparen::check-text` | `CheckText` | yes, read errors | yes, read errors |
 | `zparen::classify-symbols` | `ClassifySymbols` | yes | yes |
+| `zparen::languages` | `ListLanguages` | no | yes, the `#lang` languages |
+| `swank:apropos-list-for-emacs` | `Apropos` | yes | yes, in the module |
+| `zparen::doc-modules` | `ManualPages` (workbench) | no | yes, where a name comes from |
 | `:emacs-interrupt` (a message, not a call) | `Interrupt` | yes, with threads | yes |
 
-Output reaches the UI as `(:write-string text)`. An error sends `(:debug thread level (message type ()) (("ABORT" "Return to the REPL")) frames (ids))`, the shape `swank.rs` parses for SBCL.
+Output reaches the UI as `(:write-string text)`. When Racket moves the REPL into a module, it sends `(:new-package path path)` with the module's full path, which the prompt shows from the project folder. An error sends `(:debug thread level (message type ()) (("ABORT" "Return to the REPL")) frames (ids))`, the shape `swank.rs` parses for SBCL.

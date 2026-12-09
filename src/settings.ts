@@ -23,6 +23,7 @@ export type Settings = {
   semanticColors: boolean;
   /** The closing parens that end a line, which parinfer moves, are dimmed. */
   dimParenTrails: boolean;
+  showLambda: boolean;
   /** Thin lines in the indentation, under the open paren of each form that spans lines. */
   indentGuides: boolean;
   fontSize: number;
@@ -57,7 +58,7 @@ export const SIDEBAR_WIDTH = 240;
 export const RIGHT_WIDTH = 360;
 
 function load(): Settings {
-  const defaults: Settings = { vim: true, emacs: true, parinfer: true, liveCheck: true, compileOnSave: true, compileOnChange: true, reloadSystems: true, replFollowsFile: false, autoImage: false, learnOnWelcome: true, semanticColors: true, dimParenTrails: false, indentGuides: true, fontSize: 13, panelFontSize: 13, wordWrap: false, debuggerDetails: false, problems: "inline", editorFont: "", uiFont: "", theme: "system", lightTheme: "zparen-light", darkTheme: "zparen-dark", sidebarWidth: SIDEBAR_WIDTH, rightWidth: RIGHT_WIDTH, rightWindow: false, sidebarHidden: false };
+  const defaults: Settings = { vim: true, emacs: true, parinfer: true, liveCheck: true, compileOnSave: true, compileOnChange: true, reloadSystems: true, replFollowsFile: false, autoImage: false, learnOnWelcome: true, semanticColors: true, dimParenTrails: false, showLambda: true, indentGuides: true, fontSize: 13, panelFontSize: 13, wordWrap: false, debuggerDetails: false, problems: "inline", editorFont: "", uiFont: "", theme: "system", lightTheme: "zparen-light", darkTheme: "zparen-dark", sidebarWidth: SIDEBAR_WIDTH, rightWidth: RIGHT_WIDTH, rightWindow: false, sidebarHidden: false };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {

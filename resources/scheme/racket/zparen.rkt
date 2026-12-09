@@ -140,6 +140,9 @@
     (let ([mns (module->namespace p)])
       (hash-set! module-namespaces (module-path-key p) mns)
       (set! repl-ns mns)
+      ;; The module's path is the REPL's package. The prompt shows it, and the
+      ;; REPL's requests send it back, so they run in this module.
+      (send (list ':new-package (module-path-key p) (module-path-key p)))
       mns)))
 
 ;; The namespace a request runs in. PKG is the buffer's file for a Racket file.
@@ -148,7 +151,7 @@
   (define key (and (string? pkg) (regexp-match? #rx"[.]rkt$" pkg) (module-path-key pkg)))
   (cond [(not key) repl-ns]
         [(hash-ref module-namespaces key #f)]
-        [(and load? (module-file? key)) (run-module key #:main? #f)]
+        [(and load? (module-file? key)) (index-module-file key) (run-module key #:main? #f)]
         [else repl-ns]))
 
 ;;; Reading and evaluating source text.
@@ -199,10 +202,24 @@
 
 (define (offset-of stx base) (+ base (sub1 (or (syntax-position stx) 1))))
 
+;; module+, and module* with #f for its language, hold code that sees the
+;; enclosing module. Racket allows them only in a module body, so one evaluated
+;; alone runs its body in the module's namespace.
+(define (submodule-body stx)
+  (define l (and (syntax? stx) (syntax->list stx)))
+  (define head (and (pair? l) (syntax-e (car l))))
+  (cond [(and (eq? head 'module+) (pair? (cdr l))) (cddr l)]
+        [(and (eq? head 'module*) (>= (length l) 3) (not (syntax-e (caddr l)))) (cdddr l)]
+        [else #f]))
+
 (define (user-eval stx ns)
   (note-formals! (if (syntax? stx) (syntax->datum stx) stx))
+  (define body (submodule-body stx))
+  (define form (cond [body (datum->syntax #f (cons 'begin body) stx)]
+                     [(syntax? stx) stx]
+                     [else (datum->syntax #f stx)]))
   (parameterize ([current-namespace ns])
-    (eval (namespace-syntax-introduce (if (syntax? stx) stx (datum->syntax #f stx)) ns))))
+    (eval (namespace-syntax-introduce form ns))))
 
 (define (eval-text text where base ns)
   (for ([stx (in-list (read-forms text (if (string? where) where "buffer")))])
@@ -410,6 +427,44 @@
     [(syntax) (format "~a is syntax." sym)]
     [else (format "~a is not defined." sym)]))
 
+;; The names in the namespace that contain QUERY, as Swank's apropos gives them.
+(define (apropos query ns)
+  (define q (string-downcase query))
+  (define names
+    (sort (for/list ([s (in-list (namespace-mapped-symbols ns))]
+                     #:when (string-contains? (string-downcase (symbol->string s)) q))
+            s)
+          symbol<?))
+  (for/list ([s (in-list (take names (min 500 (length names))))])
+    (define-values (kind v) (lookup s ns))
+    (list ':designator (symbol->string s)
+          (cond [(eq? kind 'syntax) ':macro]
+                [(procedure? v) ':function]
+                [else ':variable])
+          (if (and (eq? kind 'value) (procedure? v)) (arglist-text (arglist-of s ns) #f) ':not-documented))))
+
+;; Where the docs index can find NAME: "lib" and the modules it is imported from
+;; and defined in, as collection paths such as racket/base; "local" when the
+;; project defines it, so no manual has it; or nothing when it is not bound.
+(define (doc-modules name ns)
+  (define b (with-handlers ([exn:fail? (lambda (_) #f)])
+              (parameterize ([current-namespace ns])
+                (identifier-binding (namespace-symbol->identifier (string->symbol name))))))
+  (define (collection-name mpi)
+    (define-values (p _) (module-path-index-split mpi))
+    (cond [(symbol? p) (symbol->string p)]
+          [(and (pair? p) (eq? (car p) 'lib) (string? (cadr p))) (regexp-replace #rx"[.]rkt$" (cadr p) "")]
+          [else
+           (define r (with-handlers ([exn:fail? (lambda (_) #f)]) (resolved-module-path-name (module-path-index-resolve mpi))))
+           (define rel (and (path? r) (parameterize ([current-namespace server-ns])
+                                       ((dynamic-require 'setup/collects 'path->collects-relative) r))))
+           (and (pair? rel) (eq? (car rel) 'collects)
+                (regexp-replace #rx"[.](rkt|ss|scm)$" (string-join (map bytes->string/utf-8 (cdr rel)) "/") ""))]))
+  (cond [(not (pair? b)) '()]
+        [else
+         (define names (remove-duplicates (filter values (map collection-name (list (caddr b) (car b))))))
+         (if (null? names) '("local") (cons "lib" names))]))
+
 (define core-forms
   '(quote quasiquote lambda λ case-lambda if set! begin begin0 define define-values define-syntax
     let-values letrec-values module module* require provide #%app #%top))
@@ -442,6 +497,51 @@
   (for/list ([e (in-list (take sorted (min 80 (length sorted))))])
     (define arglist (and (string=? (cadr e) "-f------") (arglist-of (car e) ns)))
     (append e (list (if arglist (arglist-text arglist #f) 'nil) 'nil))))
+
+;; The languages a #lang line can name. #lang X reads with X's reader submodule
+;; or with X/lang/reader, so a collection with lang/reader.rkt is a language and
+;; so is a module with a reader submodule, main.rkt standing for its collection.
+;; Finding them reads every module, so the list is kept for the session.
+(define known-languages #f)
+(define (languages . _)
+  (unless known-languages (set! known-languages (find-languages)))
+  known-languages)
+
+(define (find-languages)
+  (define-values (links find-links-file)
+    (parameterize ([current-namespace server-ns])
+      (values (dynamic-require 'setup/link 'links) (dynamic-require 'setup/dirs 'find-links-file))))
+  (define (linked f root?)
+    (with-handlers ([exn:fail? (lambda (_) '())])
+      (if root?
+          (links #:file (or f (find-links-file)) #:root? #t)
+          (links #:file (or f (find-links-file)) #:with-path? #t))))
+  (define link-files (filter (lambda (f) (or (not f) (path? f))) (current-library-collection-links)))
+  (define found (make-hash))
+  (define (reader-submodule? file)
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (call-with-input-file file (lambda (in) (regexp-match? #px#"\\(module[*+]? reader[\\s)]" in)))))
+  (define (scan dir name depth)
+    (for ([p (in-list (with-handlers ([exn:fail? (lambda (_) '())]) (directory-list dir)))])
+      (define s (path->string p))
+      (define full (build-path dir p))
+      (cond [(member s '("compiled" "doc" "private" "tests" "scribblings")) (void)]
+            [(equal? s "lang")
+             (when (and name (ormap (lambda (r) (file-exists? (build-path full r))) '("reader.rkt" "reader.ss")))
+               (hash-set! found name #t))]
+            [(and name (regexp-match #rx"^(.*)[.]rkt$" s))
+             => (lambda (m) (when (reader-submodule? full)
+                              (hash-set! found (if (equal? (cadr m) "main") name (string-append name "/" (cadr m))) #t)))]
+            [(and (< depth 4) (regexp-match? #rx"^[a-z0-9_+-]+$" s) (directory-exists? full))
+             (scan full (if name (string-append name "/" s) s) (add1 depth))])))
+  (for ([root (in-list (remove-duplicates
+                        (append (current-library-collection-paths)
+                                (append-map (lambda (f) (linked f #t)) link-files))))]
+        #:when (directory-exists? root))
+    (scan root #f 0))
+  (for* ([f (in-list link-files)] [l (in-list (linked f #f))] #:when (directory-exists? (cdr l)))
+    (scan (cdr l) (car l) 1))
+  (sort (hash-keys found) string<?))
 
 (define (macroexpand text all? ns)
   (parameterize ([current-namespace ns])
@@ -502,9 +602,84 @@
   (define deps (if info (append (info 'deps (lambda () '())) (info 'build-deps (lambda () '()))) '()))
   (define have (append (installed-pkg-names #:scope 'installation)
                        (with-handlers ([exn:fail? (lambda (_) '())]) (installed-pkg-names #:scope 'user))))
+  (define pkg-directory (dynamic-require 'pkg/lib 'pkg-directory))
+  (define dirs (make-hash))
+  (define (dir-of name) (hash-ref! dirs name (lambda () (with-handlers ([exn:fail? (lambda (_) #f)]) (pkg-directory name)))))
+  (define infos (make-hash))
+  (define (info-of name)
+    (hash-ref! infos name (lambda () (let ([dir (dir-of name)]) (and dir (with-handlers ([exn:fail? (lambda (_) #f)]) (get-info/full dir)))))))
+  (define builds (make-hash))
+  (define (built-for name) (hash-ref! builds name (lambda () (let ([dir (dir-of name)]) (and dir (compiled-for dir))))))
+  ;; The installed packages `name` needs, itself first, each once.
+  (define (closure name)
+    (let loop ([todo (list name)] [seen '()])
+      (cond [(null? todo) (reverse seen)]
+            [(or (member (car todo) seen) (not (dir-of (car todo)))) (loop (cdr todo) seen)]
+            [else (define info (info-of (car todo)))
+                  (loop (append (cdr todo) (if info (map dep-name (info 'deps (lambda () '()))) '()))
+                        (cons (car todo) seen))])))
+  (define (problem name)
+    (define stale (filter (lambda (n) (let ([v (built-for n)]) (and v (not (equal? v (version)))))) (closure name)))
+    (if (null? stale)
+        ""
+        (format "~a ~a compiled for Racket ~a, not ~a, so ~a cannot load."
+                (names-text stale) (if (null? (cdr stale)) "is" "are") (built-for (car stale)) (version)
+                name)))
   (for/list ([d (in-list (remove-duplicates deps (lambda (a b) (equal? (dep-name a) (dep-name b)))))])
-    (list ':name (dep-name d) ':version (dep-version d) ':source "raco"
-          ':installed (and (member (dep-name d) have) #t) ':loaded #f)))
+    (define name (dep-name d))
+    ;; A dependency on "racket" names the Racket version, which is the one running.
+    (define racket? (equal? name "racket"))
+    (define installed? (and (or (member name have) racket?) #t))
+    (define info (and installed? (not racket?) (info-of name)))
+    (list ':name name ':version (dep-version d) ':source "raco"
+          ':installed installed? ':loaded #f
+          ':installed-version (cond [racket? (version)] [info (let ([v (info 'version (lambda () ""))]) (if (string? v) v ""))] [else ""])
+          ':problem (if (and installed? (not racket?)) (problem name) ""))))
+
+;; "a", "a and b", or "a, b and 3 more".
+(define (names-text names)
+  (cond [(null? (cdr names)) (car names)]
+        [(null? (cddr names)) (format "~a and ~a" (car names) (cadr names))]
+        [else (format "~a, ~a and ~a more" (car names) (cadr names) (- (length names) 2))]))
+
+;; The Racket version a package's compiled files are for, from the header of
+;; the first .zo file under `dir`; #f when it has none.
+(define (compiled-for dir)
+  (define (zo-version file)
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (call-with-input-file file
+        (lambda (in)
+          (and (equal? (read-bytes 2 in) #"#~")
+               (let ([n (read-byte in)]) (and (fixnum? n) (bytes->string/utf-8 (read-bytes n in) #\?))))))))
+  (let/ec found
+    (let walk ([d dir] [depth 0])
+      (when (< depth 5)
+        (for ([name (in-list (with-handlers ([exn:fail? (lambda (_) '())]) (directory-list d)))])
+          (define p (build-path d name))
+          (when (directory-exists? p)
+            (if (equal? (path->string name) "compiled")
+                (for ([z (in-list (directory-list p))] #:when (regexp-match? #rx"[.]zo$" (path->string z)))
+                  (found (zo-version (build-path p z))))
+                (walk p (add1 depth)))))))
+    #f))
+
+;; The catalogs raco pkg installs from, in the order it asks them.
+(define (package-catalogs . _)
+  ((dynamic-require 'pkg/lib 'pkg-config-catalogs)))
+
+;; Each installed package and the packages its info.rkt names in deps, for the
+;; dependency tree.
+(define (installed-deps . _)
+  (define get-info/full (dynamic-require 'setup/getinfo 'get-info/full))
+  (define installed-pkg-names (dynamic-require 'pkg/lib 'installed-pkg-names))
+  (define pkg-directory (dynamic-require 'pkg/lib 'pkg-directory))
+  (define names (remove-duplicates
+                 (append (installed-pkg-names #:scope 'installation)
+                         (with-handlers ([exn:fail? (lambda (_) '())]) (installed-pkg-names #:scope 'user)))))
+  (for/list ([name (in-list names)])
+    (define info (with-handlers ([exn:fail? (lambda (_) #f)])
+                   (let ([dir (pkg-directory name)]) (and dir (get-info/full dir)))))
+    (cons name (if info (remove "racket" (remove-duplicates (map dep-name (info 'deps (lambda () '()))))) '()))))
 
 (define skipped-folders '("compiled" "node_modules"))
 
@@ -688,8 +863,13 @@
           'swank:throw-to-toplevel (lambda () (abort-level (and (pair? levels) (last levels))) 'nil)
           'zparen::check-text check-text
           'zparen::dependency-info dependency-info
+          'zparen::installed-deps installed-deps
+          'zparen::package-catalogs package-catalogs
           'zparen:run-system-tests run-tests
           'zparen:rerun-tests run-tests
+          'zparen::languages languages
+          'swank:apropos-list-for-emacs (lambda (query . _) (apropos query (current-ns)))
+          'zparen::doc-modules (lambda (name . _) (doc-modules name (current-ns)))
           'zparen::classify-symbols (lambda (names) (for/list ([n (in-list names)]) (classify n (current-ns))))
           'swank:connection-info (lambda () (list ':lisp-implementation (list ':type "Racket" ':version (version))))))
 

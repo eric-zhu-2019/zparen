@@ -323,6 +323,9 @@ function General() {
       <Row label="Colors" hint="Asks the running Lisp what each form's head names, so your own macros look like when and with-open-file.">
         <Toggle label="Color macros and functions from the running Lisp" checked={s.semanticColors} onChange={(semanticColors) => put({ semanticColors })} />
       </Row>
+      <Row label="Symbols" hint="The file keeps lambda. A lambda at the cursor shows as typed.">
+        <Toggle label="Show lambda as λ" checked={s.showLambda} onChange={(showLambda) => put({ showLambda })} />
+      </Row>
       <Row label="Checking" hint="Compiles the file in the background as you type, without loading it, and marks warnings and errors.">
         <Toggle label="Check code as you type" checked={s.liveCheck} onChange={(liveCheck) => put({ liveCheck })} />
       </Row>

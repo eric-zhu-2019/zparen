@@ -13,7 +13,7 @@ import { designatorToken } from "../lisp/designators";
 import { localBinding, localsAt } from "../lisp/scope";
 import type { Fix } from "../protocol/Fix";
 import type { Note } from "../protocol/Note";
-import { appendTranscript, hasFeature, set, useStore } from "../store";
+import { appendTranscript, hasFeature, projectLanguage, set, useStore } from "../store";
 import { markTour } from "../tour";
 import { showInline } from "./inline";
 import { lispPackage, regionOf, toRegion } from "./region";
@@ -363,7 +363,21 @@ async function designatorCompletions(kind: "package" | "system", prefix: string,
   return { from, options, validFor: /^[\w.+/-]*$/ };
 }
 
+/** After `#lang ` in a Racket file, the languages the installed Racket can read. */
+async function languageCompletions(ctx: CompletionContext): Promise<CompletionResult | null> {
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  const m = /^#lang[ \t]+(\S*)$/.exec(line.text.slice(0, ctx.pos - line.from));
+  if (!m) return null;
+  const r = await actions.lisp({ op: "listLanguages" }).catch(() => null);
+  if (ctx.aborted || r?.kind !== "names") return null;
+  return { from: ctx.pos - m[1].length, options: r.items.map((label) => ({ label, type: "namespace", detail: "language" })), validFor: /^\S*$/ };
+}
+
 export async function lispCompletions(ctx: CompletionContext): Promise<CompletionResult | null> {
+  if (projectLanguage().id === "racket") {
+    const languages = await languageCompletions(ctx);
+    if (languages || ctx.aborted) return languages;
+  }
   const lisp = lispText(ctx.state, ctx.pos);
   if (!lisp) return null;
   const { text, pos } = lisp;
@@ -481,6 +495,12 @@ const projectRelative = (path: string) => {
 };
 
 /** Hands a compiler note to the assistant, with where it is, to explain and fix. */
+/** The program whose messages the notes are: SBCL, or the Scheme a project runs on. */
+function noteSource(): string {
+  const { runtime, name } = projectLanguage();
+  return runtime === "Lisp" ? "SBCL" : name;
+}
+
 function askToFix(view: EditorView, from: number, n: Note) {
   const path = viewPath.get(view);
   if (!path) return;
@@ -489,7 +509,7 @@ function askToFix(view: EditorView, from: number, n: Note) {
   const r = formAtOrBefore(syntaxOf(view.state), doc, from);
   const form = r ? doc.slice(r.from, r.to) : null;
   const text = [
-    `SBCL reports this ${n.severity.replace("-", " ")} in ${projectRelative(path)} at line ${line.number}:`,
+    `${noteSource()} reports this ${n.severity.replace("-", " ")} in ${projectRelative(path)} at line ${line.number}:`,
     "",
     n.message,
     "",
@@ -542,7 +562,7 @@ export function notesToDiagnostics(syntax: Syntax, notes: Note[], text: string):
         severity,
         message: briefMessage(n.message),
         // The box's color is not the only sign of how serious a note is.
-        source: `SBCL ${severity === "info" ? "note" : severity}`,
+        source: `${noteSource()} ${severity === "info" ? "note" : severity}`,
         actions: [
           ...n.fixes.map((f) => ({ name: f.label[0].toUpperCase() + f.label.slice(1), apply: (view: EditorView, at: number) => applyFix(view, at + f.offset - from, f) })),
           { name: "Copy", apply: () => void navigator.clipboard.writeText(n.message) },

@@ -114,12 +114,35 @@ The tools are `eval`, `compile_form`, `describe_symbol`, `apropos`,
 `project_info`, `load_system`, `run_tests`, `debugger_state`,
 `invoke_restart`, `read_file`, `edit_file`, and `list_files`.
 
+## In a Racket or Chez Scheme project
+
+The assistant and Claude Code work in the project's Racket or Chez Scheme
+process. With each message, the assistant panel tells the model the project's
+language, so it writes Racket or Chez Scheme code. Claude Code in a terminal
+gets the language from `project_info`.
+
+Most tools work as in Common Lisp. These are different:
+
+- In Racket, a tool's `package` is a module's file path, such as
+  `/path/to/main.rkt`. Evaluating in a module loads it first. Without a
+  `package`, a tool works in the REPL's module. Chez Scheme ignores `package`.
+- `run_tests` runs the `test` submodule of each Racket module, as ⌘U does.
+  ZParen runs no tests in Chez Scheme. To run a test script, `eval`
+  `(load "tests/run.ss")`.
+- `find_definitions` finds a Racket definition after its module loads.
+- `project_info` names the language and lists the packages in `info.rkt` or
+  `Akku.manifest`.
+- `list_packages`, `who_calls` and `load_system` are for Common Lisp. In a
+  Scheme project, they return what to use instead.
+- The debugger has one restart, **Abort**.
+
 ## Ask AI to fix
 
 Every warning and error mark has an **Ask AI to fix** button. It shows in the
 box that opens when you hover a mark or click its message at the end of the
 line. It sends
-SBCL's message, the file, the line and the code to the assistant. The assistant
+the message, the file, the line and the code to the assistant. The message is
+SBCL's, or in a Scheme project, Racket's or Chez Scheme's. The assistant
 finds the cause and changes the file with `edit_file`. The
 change shows in the editor at once, and one undo takes it back.
 

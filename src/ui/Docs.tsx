@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import * as actions from "../actions";
 import { hyperspecUrl } from "../backend";
 import { trimDoc } from "../editor/hover";
+import type { ManualPage } from "../protocol/ManualPage";
 import type { SymbolInfo } from "../protocol/SymbolInfo";
-import { hasFeature, set, useStore } from "../store";
+import { hasFeature, projectLanguage, set, useStore } from "../store";
 import { openExternal } from "../platform";
 import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
@@ -16,7 +17,62 @@ type Shown = {
   hyperspec: { installed: boolean; page: string | null; name: string };
   /** Coalton's manual on the symbol, for Coalton's operators and library, and the package a library entry is in. */
   manual: { page: string; packageName: string | null; packagePage: string | null } | null;
+  /** A Racket or Chez Scheme name's pages in its manuals, best first; null when they cannot be reached. */
+  scheme?: ManualPage[] | null;
 };
+
+/** Racket and Chez Scheme names keep their case. */
+const scheme = () => projectLanguage().runtime !== "Lisp";
+
+/** The manual a Scheme page is in, as the Docs panel calls it. */
+function manualName(url: string): string {
+  if (url.startsWith("https://docs.racket-lang.org/")) return "Racket docs";
+  if (url.startsWith("https://www.scheme.com/tspl4/")) return "TSPL";
+  return "Chez manual";
+}
+
+/** A Racket or Chez Scheme name: what the language says of it, and its pages in the manuals. */
+async function lookUpScheme(symbol: string, pkg: string): Promise<Shown> {
+  const [described, arglist, pages] = await Promise.all([
+    actions.lisp({ op: "describe", symbol, package: pkg }).catch(() => null),
+    actions.lisp({ op: "autodoc", form: [symbol, "", { cursor: true }], package: pkg }).catch(() => null),
+    actions.request({ type: "manualPages", symbol, package: pkg }).catch(() => null),
+  ]);
+  return {
+    doc: described?.kind === "text" ? described.text : null,
+    arglist: arglist?.kind === "arglist" && arglist.text.startsWith("(") ? arglist.text : null,
+    standard: false,
+    hyperspec: { installed: true, page: null, name: "" },
+    manual: null,
+    scheme: pages?.type === "manualPages" ? pages.pages : null,
+  };
+}
+
+/** A Scheme name's page, with the other modules that document the name to choose from. */
+function SchemeManual({ pages }: { pages: ManualPage[] }) {
+  const [chosen, setChosen] = useState(0);
+  useEffect(() => setChosen(0), [pages]);
+  const page = pages[chosen] ?? pages[0];
+  return (
+    <>
+      <div className="docs-card-actions">
+        {pages.length > 1 && (
+          <select className="select" aria-label="Documented in" value={chosen} onChange={(e) => setChosen(Number(e.target.value))}>
+            {pages.map((p, i) => (
+              <option key={p.url} value={i}>
+                {p.from.length ? p.from[0] : manualName(p.url)}
+              </option>
+            ))}
+          </select>
+        )}
+        <button className="btn" onClick={() => openExternal(page.url)}>
+          Open in the browser
+        </button>
+      </div>
+      <iframe className="hyperspec" title={manualName(page.url)} src={page.url} data-testid="scheme-manual" />
+    </>
+  );
+}
 
 const COALTON_SITE = "https://coalton-lang.github.io/";
 
@@ -45,6 +101,7 @@ const lispString = (s: string) => `"${s.replace(/[\\"]/g, "\\$&")}"`;
 
 /** ZParen's own forms run in CL-USER, as in a package that uses Coalton they would run as Coalton. */
 async function lookUp(symbol: string, pkg: string): Promise<Shown> {
+  if (scheme()) return lookUpScheme(symbol, pkg);
   const standard = `(let ((s (ignore-errors (let ((*read-eval* nil) (*package* (or (find-package ${lispString(pkg)}) *package*)))
                                    (read-from-string ${lispString(symbol)})))))
   (and s (symbolp s) (eq (symbol-package s) (find-package "COMMON-LISP"))))`;
@@ -78,7 +135,8 @@ function Apropos({ onPick }: { onPick: (name: string) => void }) {
     if (query.trim().length < 2) return setItems(null);
     const t = setTimeout(async () => {
       // Swank matches a name only, so a package prefix, as in coalton:boolean, names the package to search.
-      const [, pkg, name] = /^([^:\s]+)::?(.*)$/.exec(query.trim()) ?? [null, null, query.trim()];
+      // Racket and Chez Scheme have no packages.
+      const [, pkg, name] = (!scheme() && /^([^:\s]+)::?(.*)$/.exec(query.trim())) || [null, null, query.trim()];
       const r = await actions.lisp({ op: "apropos", query: name, package: pkg }).catch(() => null);
       setItems(r?.kind === "symbols" ? r.items.slice(0, 60) : []);
     }, 220);
@@ -86,7 +144,7 @@ function Apropos({ onPick }: { onPick: (name: string) => void }) {
   }, [query]);
   return (
     <div className="apropos">
-      <input placeholder="Search symbols in every package" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input placeholder={scheme() ? "Search names" : "Search symbols in every package"} value={query} onChange={(e) => setQuery(e.target.value)} />
       {items && (
         <ul className="apropos-results" data-testid="apropos">
           {items.length === 0 && <li className="dim">No symbol matches.</li>}
@@ -98,7 +156,7 @@ function Apropos({ onPick }: { onPick: (name: string) => void }) {
                 onPick(s.name);
               }}
             >
-              <code>{s.name.toLowerCase()}</code>
+              <code>{scheme() ? s.name : s.name.toLowerCase()}</code>
               <span className="kinds">{s.kinds.map((k) => k.replace(/-/g, " ")).join(", ")}</span>
             </li>
           ))}
@@ -194,7 +252,7 @@ export function DocsPanel() {
   /** A page of Coalton's manual chosen to read, which shows in place of the topic until the topic changes. */
   const [reading, setReading] = useState<string | null>(null);
   const [coaltonLoaded, setCoaltonLoaded] = useState(false);
-  const packages = useStore((s) => hasFeature("packages", s));
+  const language = useStore((s) => projectLanguage(s));
 
   useEffect(() => {
     setReading(null);
@@ -236,7 +294,7 @@ export function DocsPanel() {
           <Icon name="x" size={12} />
         </button>
       </div>
-      {packages && <Apropos onPick={pick} />}
+      <Apropos onPick={pick} />
       {coaltonLoaded && (
         <select
           className="coalton-pages"
@@ -263,14 +321,17 @@ export function DocsPanel() {
         </div>
       ) : !topic ? (
         <div className="docs-empty">
-          Put the cursor on a symbol, or search above. Lisp's own documentation for it shows here, with its page in the standard
-          for Common Lisp symbols and Coalton's manual for Coalton's operators and library.
+          {language.id === "racket"
+            ? "Put the cursor on a name, or search above. What Racket knows of it shows here, with its page in the Racket docs."
+            : language.id === "chez"
+              ? "Put the cursor on a name, or search above. What Chez Scheme knows of it shows here, with its page in the Chez Scheme User's Guide or The Scheme Programming Language."
+              : "Put the cursor on a symbol, or search above. Lisp's own documentation for it shows here, with its page in the standard for Common Lisp symbols and Coalton's manual for Coalton's operators and library."}
         </div>
       ) : (
         <div className="docs-body">
           <div className="docs-head">
             <code className="docs-symbol" data-testid="docs-symbol">
-              {topic.symbol.toLowerCase()}
+              {language.runtime === "Lisp" ? topic.symbol.toLowerCase() : topic.symbol}
             </code>
             <button className="btn" onClick={() => actions.showDefinition(topic.symbol, topic.package)}>
               Go to source
@@ -278,6 +339,29 @@ export function DocsPanel() {
           </div>
           {!shown ? (
             <div className="dim">Looking it up…</div>
+          ) : shown.scheme !== undefined ? (
+            <>
+              {shown.arglist && <code className="docs-arglist">{shown.arglist}</code>}
+              {shown.scheme?.length && shown.doc ? (
+                <div className="segmented" role="tablist">
+                  {(["hyperspec", "docstring"] as const).map((v) => (
+                    <button key={v} role="tab" className={view === v ? "active" : ""} onClick={() => setView(v)}>
+                      {v === "docstring" ? "Description" : manualName(shown.scheme![0].url)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {shown.scheme?.length && (view === "hyperspec" || !shown.doc) ? (
+                <SchemeManual pages={shown.scheme} />
+              ) : shown.doc ? (
+                <pre className="docs-text">{shown.doc}</pre>
+              ) : (
+                <div className="dim">No documentation.</div>
+              )}
+              {shown.scheme === null && (
+                <div className="dim">{language.id === "racket" ? "The Racket docs" : "The Chez Scheme manual"} cannot be reached, so only the description shows.</div>
+              )}
+            </>
           ) : (
             <>
               {shown.arglist && <code className="docs-arglist">{shown.arglist}</code>}

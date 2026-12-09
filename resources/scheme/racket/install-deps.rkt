@@ -15,7 +15,8 @@
 (define have
   (append (installed-pkg-names #:scope 'installation)
           (with-handlers ([exn:fail? (lambda (_) '())]) (installed-pkg-names #:scope 'user))))
-(define missing (filter (lambda (n) (not (member n have))) wanted))
+;; A dependency on "racket" names the Racket version, not a package to install.
+(define missing (filter (lambda (n) (not (or (member n have) (equal? n "racket")))) wanted))
 
 (cond
   [(null? missing) (displayln "Every package in info.rkt is installed.")]

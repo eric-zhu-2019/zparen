@@ -10,7 +10,7 @@ import { isComplete } from "../lisp/forms";
 import { lispRegions } from "../editor/lisp";
 import { type Region, regionTree } from "../editor/lispSyntax";
 import { syntaxOf } from "../editor/syntax";
-import { hasFeature, projectLanguage, type TranscriptItem } from "../store";
+import { promptName, type TranscriptItem } from "../store";
 import { modClick, modKey, platform } from "../os";
 
 /** Marks transactions that write the transcript, which the read-only guard lets through. */
@@ -107,10 +107,9 @@ export const layout = StateField.define<Layout>({
 const mark = (cls: string, attributes?: Record<string, string>) => Decoration.mark({ class: cls, attributes });
 const lineClass = (cls: string) => Decoration.line({ class: cls });
 
-/** The prompt: the package, or in a language without packages, the language's name for its REPL. */
+/** The prompt: the package, the Racket module the REPL is in, or the language's name. */
 export function promptText(pkg: string) {
-  const name = hasFeature("packages") ? (pkg === "COMMON-LISP-USER" ? "CL-USER" : pkg) : projectLanguage().id;
-  return `${name}> `;
+  return `${promptName(pkg)}> `;
 }
 
 /** The text an item adds to the transcript, and how to style it. */

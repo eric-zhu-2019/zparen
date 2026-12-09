@@ -96,6 +96,31 @@
   (let ([n (string-length s)] [k (string-length part)])
     (let loop ([i 0]) (and (<= (+ i k) n) (or (string=? (substring s i (+ i k)) part) (loop (+ i 1)))))))
 
+;; The version Akku.lock fixes for a package, from its archive's file name,
+;; such as chez-srfi_0.0.0-akku.291.5219353_repack.tar.xz, or "git" and the
+;; commit for a package from git. Empty when the lock does not name it.
+(define (locked-version lock name)
+  (define (field entry key)
+    (let ([f (find (lambda (x) (and (pair? x) (eq? (car x) key))) entry)]) (and f (pair? (cdr f)) f)))
+  (define (after-last s ch)
+    (let loop ([i (- (string-length s) 1)]) (cond [(< i 0) s] [(char=? (string-ref s i) ch) (substring s (+ i 1) (string-length s))] [else (loop (- i 1))])))
+  (define (drop-suffix s suffix)
+    (let ([n (string-length s)] [k (string-length suffix)])
+      (if (and (>= n k) (string=? (substring s (- n k) n) suffix)) (substring s 0 (- n k)) s)))
+  (define (archive-version url)
+    (let* ([file (after-last url #\/)]
+           [base (fold-left drop-suffix file '(".tar.xz" ".tar.gz" ".tgz" ".tar.bz2" ".zip" "_repack"))])
+      (if (string=? base file) "" (after-last base #\_))))
+  (let* ([projects (find (lambda (f) (and (pair? f) (eq? (car f) 'projects))) lock)]
+         [entry (and projects (find (lambda (e) (let ([n (field e 'name)]) (and n (equal? (cadr n) name)))) (cdr projects)))]
+         [location (and entry (field entry 'location))]
+         [where (and location (find pair? (cdr location)))])
+    (cond [(and where (eq? (car where) 'url) (string? (cadr where))) (archive-version (cadr where))]
+          [(and where (eq? (car where) 'git))
+           (let ([rev (field entry 'revision)])
+             (if (and rev (string? (cadr rev))) (string-append "git " (substring (cadr rev) 0 (min 7 (string-length (cadr rev))))) "git"))]
+          [else ""])))
+
 ;; The packages Akku.manifest depends on. A package counts as installed when
 ;; Akku.lock names it and .akku/lib exists.
 (define (dependency-info root . _)
@@ -105,14 +130,17 @@
                       (apply append (map cdr (filter (lambda (e) (and (pair? e) (memq (car e) '(depends depends/dev)))) (cdr package))))
                       '())]
          [lock (let ([f (string-append root "/Akku.lock")]) (if (file-exists? f) (read-file f) ""))]
+         [lock-forms (read-all (string-append root "/Akku.lock"))]
          [lib? (file-directory? (string-append root "/.akku/lib"))])
     (map (lambda (d)
            (let ([name (if (pair? d) (car d) d)])
-             (list ':name (if (symbol? name) (symbol->string name) name)
+             (list ':name (cond [(symbol? name) (symbol->string name)] [(string? name) name] [else (format "~s" name)])
                    ':version (if (and (pair? d) (pair? (cdr d)) (string? (cadr d))) (cadr d) "")
                    ':source "akku"
-                   ':installed (and lib? (string? name) (string-contains? lock (written name)))
-                   ':loaded #f)))
+                   ':installed (and lib? (string-contains? lock (written name)))
+                   ':loaded #f
+                   ':installed-version (if lib? (locked-version lock-forms name) "")
+                   ':problem "")))
          entries)))
 
 ;;; The environment user code runs in, a fresh copy of (chezscheme).
@@ -383,6 +411,27 @@
 
 (define (prefix? p s) (and (<= (string-length p) (string-length s)) (string=? p (substring s 0 (string-length p)))))
 
+;; Whether Q occurs in S, ignoring case.
+(define (contains? q s)
+  (let ([n (string-length q)] [m (string-length s)])
+    (let loop ([i 0])
+      (and (<= (+ i n) m)
+           (or (string-ci=? q (substring s i (+ i n))) (loop (+ i 1)))))))
+
+;; The names that contain QUERY, as Swank's apropos gives them.
+(define (apropos query . _)
+  (let* ([names (filter (lambda (s) (and (not (internal-name? s)) (contains? query (symbol->string s))))
+                        (environment-symbols env))]
+         [sorted (sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names)])
+    (map (lambda (s)
+           (let-values ([(s kind v) (lookup s)])
+             (list ':designator (symbol->string s)
+                   (cond [(eq? kind 'syntax) ':macro]
+                         [(procedure? v) ':function]
+                         [else ':variable])
+                   (if (and (eq? kind 'value) (procedure? v)) (arglist-text (arglist-of s) #f) ':not-documented))))
+         (list-head sorted (min 500 (length sorted))))))
+
 (define (completions prefix form)
   (let* ([names (filter (lambda (s) (and (not (internal-name? s)) (prefix? prefix (symbol->string s))))
                         (environment-symbols env))]
@@ -584,6 +633,7 @@
     (zparen::completions . ,completions)
     (swank:autodoc . ,(lambda (form . _) (autodoc form)))
     (swank:documentation-symbol . ,describe)
+    (swank:apropos-list-for-emacs . ,apropos)
     (swank:find-definitions-for-emacs . ,find-definitions)
     (swank:swank-macroexpand-1 . ,macroexpand)
     (swank:swank-macroexpand-all . ,macroexpand)

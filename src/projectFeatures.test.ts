@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DepManager } from "./protocol/DepManager";
 import type { ProjectLanguage } from "./protocol/ProjectLanguage";
-import { hasFeature, useStore } from "./store";
+import { hasFeature, promptName, useStore } from "./store";
 
 const with_ = (language: ProjectLanguage, managers: DepManager[]) => ({
   status: { ...useStore.getState().status, project: { root: "/p", name: "p", language, managers } },
@@ -28,5 +28,19 @@ describe("a project's features", () => {
 
   it("leave Common Lisp with every feature", () => {
     for (const f of ["dependencies", "tests", "systems", "packages"] as const) expect(hasFeature(f, with_("common-lisp", []))).toBe(true);
+  });
+});
+
+describe("the REPL prompt's name", () => {
+  it("names the Racket module the REPL is in from the project folder", () => {
+    expect(promptName("COMMON-LISP-USER", with_("racket", []))).toBe("racket");
+    expect(promptName("/p/tests/main-test.rkt", with_("racket", []))).toBe("tests/main-test.rkt");
+    expect(promptName("/elsewhere/x.rkt", with_("racket", []))).toBe("/elsewhere/x.rkt");
+  });
+
+  it("names the package in Common Lisp and the language in Chez", () => {
+    expect(promptName("COMMON-LISP-USER", with_("common-lisp", []))).toBe("CL-USER");
+    expect(promptName("MY-APP", with_("common-lisp", []))).toBe("MY-APP");
+    expect(promptName("COMMON-LISP-USER", with_("chez", []))).toBe("chez");
   });
 });
