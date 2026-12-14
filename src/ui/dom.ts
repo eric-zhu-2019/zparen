@@ -5,3 +5,12 @@
 export function elementOf(target: EventTarget | null): Element | null {
   return target && typeof (target as Element).closest === "function" ? (target as Element) : null;
 }
+
+/**
+ * Copies TEXT with the clipboard of the window that holds ELEMENT. WebKit lets
+ * only the clicked window write the clipboard, and the right panel can have its
+ * own window.
+ */
+export function copyFrom(element: Element, text: string): Promise<void> {
+  return (element.ownerDocument.defaultView?.navigator ?? navigator).clipboard.writeText(text);
+}

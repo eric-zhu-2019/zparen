@@ -26,7 +26,7 @@ import {
 import { openExternal } from "../platform";
 import { set, useStore } from "../store";
 import * as actions from "../actions";
-import { elementOf } from "./dom";
+import { copyFrom, elementOf } from "./dom";
 import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
 import { displayKey, modKey } from "../os";
@@ -64,7 +64,7 @@ function Prose({ md, className = "learn-prose" }: { md: string; className?: stri
         if (!el) return;
         e.preventDefault();
         if (el.hasAttribute("data-run")) void runExample(codes[Number(el.getAttribute("data-run"))]);
-        else if (el.hasAttribute("data-copy")) void navigator.clipboard.writeText(codes[Number(el.getAttribute("data-copy"))]).then(() => actions.flash("Copied"));
+        else if (el.hasAttribute("data-copy")) void copyFrom(el, codes[Number(el.getAttribute("data-copy"))]).then(() => actions.flash("Copied"));
         else if (/^https?:/.test(el.getAttribute("href") ?? "")) void openExternal(el.getAttribute("href")!);
       }}
       onKeyDown={(e) => {
