@@ -11,7 +11,7 @@ import { editorContext, insertAtCursor } from "../editor/commands";
 import type { AssistantStatus } from "../protocol/AssistantStatus";
 import type { Provider } from "../protocol/Provider";
 import { set, useStore, type ChatItem } from "../store";
-import { elementOf } from "./dom";
+import { copyFrom, elementOf } from "./dom";
 import { FloatButton } from "./FloatButton";
 import { Icon } from "./Icon";
 import { fenceLanguage } from "../language";
@@ -53,7 +53,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         <span>{lang || "code"}</span>
         <span className="grow" />
         {done && <span className="chat-done">{done}</span>}
-        <button className="btn" onClick={() => navigator.clipboard.writeText(code).then(() => flash("Copied"))}>
+        <button className="btn" onClick={(e) => copyFrom(e.currentTarget, code).then(() => flash("Copied"), () => flash("Could not copy"))}>
           Copy
         </button>
         {lisp && (
