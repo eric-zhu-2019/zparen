@@ -11,6 +11,6 @@ export function elementOf(target: EventTarget | null): Element | null {
  * only the clicked window write the clipboard, and the right panel can have its
  * own window.
  */
-export function copyFrom(element: Element, text: string): Promise<void> {
-  return (element.ownerDocument.defaultView?.navigator ?? navigator).clipboard.writeText(text);
+export async function copyFrom(element: Element, text: string): Promise<void> {
+  await (element.ownerDocument.defaultView?.navigator ?? navigator).clipboard.writeText(text);
 }
